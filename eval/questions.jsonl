@@ -1,0 +1,6 @@
+{"question": "Can I use Green Globes for New Construction for a major renovation or an addition to an existing building?", "expected": "Yes: NC covers new buildings, additions, and major renovations (p.2; nuances on p.14).", "answerable": true}
+{"question": "What are the two stages of the Green Globes NC assessment process?", "expected": "Stage I Design Review and Stage II On-Site Assessment (p.15).", "answerable": true}
+{"question": "How many total points are possible in Green Globes?", "expected": "1000 points, allocated across assessment areas (p.12).", "answerable": true}
+{"question": "How long does the on-site assessment usually take?", "expected": "About 4 hours for a typical 50,000 SF building (p.36).", "answerable": true}
+{"question": "What do the colors on the project dashboard mean?", "expected": "Survey status color codes, e.g. pink means the user can edit (p.8).", "answerable": true}
+{"question": "What are the LEED v4 requirements for bicycle storage?", "expected": "Not in the document (it covers Green Globes, not LEED); should get the exact refusal.", "answerable": false}
