@@ -22,3 +22,11 @@ uv run python -m gbi_rag.index
 ```
 
 This loads every PDF in `data/raw/`, chunks it, embeds the chunks locally, and rebuilds `chroma_db/` from scratch.
+
+## Ask from the command line
+
+The `ollama` Python package (installed by `uv sync`) talks to the Ollama app, which must be running with the model pulled.
+
+```bash
+uv run python -m gbi_rag.generate "How do I register a project?"
+```

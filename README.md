@@ -30,6 +30,9 @@ uv run python -m gbi_rag.index
 # Run the tests
 uv run pytest
 
+# Ask one question from the command line (Ollama must be running)
+uv run python -m gbi_rag.generate "How do I register a project?"
+
 # Start the chat UI
 uv run streamlit run app/streamlit_app.py
 ```

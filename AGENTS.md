@@ -35,6 +35,7 @@ gbi-rag is a hand-rolled RAG assistant that answers questions about GBI's Green 
 uv sync
 uv run python -m gbi_rag.ingest   # preview chunking
 uv run python -m gbi_rag.index    # rebuild the index
+uv run python -m gbi_rag.generate "question"   # CLI answer + sources
 uv run pytest
 uv run streamlit run app/streamlit_app.py
 ```
