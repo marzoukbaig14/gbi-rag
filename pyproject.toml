@@ -1,0 +1,23 @@
+[project]
+name = "gbi-rag"
+version = "0.1.0"
+description = "RAG assistant for GBI Green Globes questionnaire"
+readme = "README.md"
+authors = [
+    { name = "Muhammad Marzouk Baig", email = "marzookbaig14@gmail.com" }
+]
+requires-python = ">=3.12"
+dependencies = [
+    "chromadb>=1.5.9",
+    "pypdf>=7.0.1",
+    "python-dotenv>=1.2.4",
+    "sentence-transformers>=6.2.0",
+    "streamlit>=1.67.0",
+]
+
+[project.scripts]
+gbi-rag = "gbi_rag:main"
+
+[build-system]
+requires = ["uv_build>=0.13.5,<0.14.0"]
+build-backend = "uv_build"

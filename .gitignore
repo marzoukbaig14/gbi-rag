@@ -1,0 +1,16 @@
+# Python / environment
+.venv/
+__pycache__/
+*.pyc
+
+# OS / editor
+.DS_Store
+.ipynb_checkpoints/
+
+# Secrets
+.streamlit/secrets.toml
+.env
+
+# NDA: source docs and anything derived from them
+data/
+chroma_db/
