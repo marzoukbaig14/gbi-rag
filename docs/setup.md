@@ -174,7 +174,7 @@ Verify: the last line reads like `Indexed 101 chunks from 42 pages into 'gbi_doc
 uv run streamlit run app/streamlit_app.py
 ```
 
-The terminal prints `You can now view your Streamlit app in your browser` and a URL. Open http://localhost:8501 in your browser (it doesn't open by itself; `.streamlit/config.toml` turns that off so Streamlit's first-run email prompt doesn't block startup). Verify: type `How do I register a project?` and you get an answer with citations like `[ggp-nc-section6.pdf p.19]` and a **Sources** expander. The first answer takes longer (10–30 s) while Ollama loads the model into memory. Stop the app with Ctrl+C.
+The terminal prints `You can now view your Streamlit app in your browser` and a URL. Open http://localhost:8501 in your browser (it doesn't open by itself; `.streamlit/config.toml` turns that off so Streamlit's first-run email prompt doesn't block startup). Verify: type `How do I register a project?` and you get an answer with citations like `[ggp-nc-section6.pdf p.19]` and a **Sources** expander. The first time, the page itself takes about 15 s to appear (it loads the embedding model) and the first answer takes 10–30 s while Ollama loads the LLM into memory. The app only listens on localhost, so others on your network can't open it. Stop the app with Ctrl+C.
 
 ### Windows
 

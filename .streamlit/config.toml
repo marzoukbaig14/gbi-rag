@@ -4,6 +4,8 @@
 # Skip the first-run "enter your email" prompt, which otherwise blocks the server from starting.
 # Side effect: the browser doesn't open automatically; open http://localhost:8501 yourself.
 headless = true
+# Only listen on this machine. The app shows NDA document text, so don't expose it on the network.
+address = "localhost"
 
 [browser]
 # Don't send usage statistics to Streamlit.

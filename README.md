@@ -33,7 +33,7 @@ tests/                     pytest unit tests
 docs/setup.md              full setup guide
 docs/how-it-works.md       plain-English walkthrough of the pipeline
 docs/adr/                  architecture decision records
-.streamlit/config.toml     Streamlit settings (headless, no usage stats)
+.streamlit/config.toml     Streamlit settings (localhost only, headless, no usage stats)
 data/raw/                  NDA source PDFs (gitignored)
 chroma_db/                 vector index (gitignored)
 ```
