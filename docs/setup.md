@@ -6,3 +6,11 @@
 
 All settings live in `src/gbi_rag/config.py` and can be overridden in `.env` (copy from `.env.example`, which documents every setting).
 The default LLM is `qwen2.5:7b-instruct-q4_K_M` (needs 16 GB+ RAM). On machines with less RAM set `LLM_MODEL=qwen2.5:3b-instruct-q4_K_M` in `.env`.
+
+## Tests
+
+pytest is a dev dependency (installed by `uv sync`). Run the tests with:
+
+```bash
+uv run pytest
+```

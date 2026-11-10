@@ -24,6 +24,9 @@ GBI source documents are under NDA and are **not** stored in git. They are share
 # Load PDFs from data/raw/, chunk, and index
 uv run python -m gbi_rag.ingest
 
+# Run the tests
+uv run pytest
+
 # Start the chat UI
 uv run streamlit run app/streamlit_app.py
 ```
