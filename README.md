@@ -33,6 +33,6 @@ uv run pytest
 # Ask one question from the command line (Ollama must be running)
 uv run python -m gbi_rag.generate "How do I register a project?"
 
-# Start the chat UI
+# Start the chat UI at http://localhost:8501 (restart it after rebuilding the index)
 uv run streamlit run app/streamlit_app.py
 ```

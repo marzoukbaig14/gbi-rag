@@ -30,3 +30,11 @@ The `ollama` Python package (installed by `uv sync`) talks to the Ollama app, wh
 ```bash
 uv run python -m gbi_rag.generate "How do I register a project?"
 ```
+
+## Run the app
+
+```bash
+uv run streamlit run app/streamlit_app.py
+```
+
+Opens a chat UI at http://localhost:8501. If the index is missing or Ollama isn't running, the page says which command to run. Restart the app after rebuilding the index.
