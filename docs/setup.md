@@ -14,3 +14,11 @@ pytest is a dev dependency (installed by `uv sync`). Run the tests with:
 ```bash
 uv run pytest
 ```
+
+## Build the index
+
+```bash
+uv run python -m gbi_rag.index
+```
+
+This loads every PDF in `data/raw/`, chunks it, embeds the chunks locally, and rebuilds `chroma_db/` from scratch.

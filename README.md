@@ -21,8 +21,11 @@ GBI source documents are under NDA and are **not** stored in git. They are share
 ## Run
 
 ```bash
-# Load PDFs from data/raw/, chunk, and index
+# Preview loading and chunking (no index written)
 uv run python -m gbi_rag.ingest
+
+# Load PDFs from data/raw/, chunk, embed, and (re)build the index
+uv run python -m gbi_rag.index
 
 # Run the tests
 uv run pytest
