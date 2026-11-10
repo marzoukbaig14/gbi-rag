@@ -174,7 +174,7 @@ Verify: the last line reads like `Indexed 101 chunks from 42 pages into 'gbi_doc
 uv run streamlit run app/streamlit_app.py
 ```
 
-Your browser opens http://localhost:8501. Verify: type `How do I register a project?` and you get an answer with citations like `[ggp-nc-section6.pdf p.19]` and a **Sources** expander. The first answer takes longer (10–30 s) while Ollama loads the model into memory. Stop the app with Ctrl+C.
+The terminal prints `You can now view your Streamlit app in your browser` and a URL. Open http://localhost:8501 in your browser (it doesn't open by itself; `.streamlit/config.toml` turns that off so Streamlit's first-run email prompt doesn't block startup). Verify: type `How do I register a project?` and you get an answer with citations like `[ggp-nc-section6.pdf p.19]` and a **Sources** expander. The first answer takes longer (10–30 s) while Ollama loads the model into memory. Stop the app with Ctrl+C.
 
 ### Windows
 
@@ -332,6 +332,8 @@ Verify as in Mac steps 7 and 8.
 uv run streamlit run app/streamlit_app.py
 ```
 
+then open http://localhost:8501. Stop it with Ctrl+C.
+
 **Ask one question from the command line.** Prints the answer, then the retrieved sources with `*` next to the ones the answer cited:
 
 ```bash
@@ -452,6 +454,11 @@ Common cases:
 - Symptom: Chroma errors about embedding dimension, or retrieval returns irrelevant chunks.
 - Cause: the index was built with one embedding model and questions are embedded with another. Their vectors aren't comparable.
 - Fix: always rebuild after changing `EMBED_MODEL`: `uv run python -m gbi_rag.index`.
+
+**The app doesn't start, or the terminal asks for an email**
+- Symptom: `uv run streamlit run ...` shows `Welcome to Streamlit!` and waits at `Email:`, or nothing loads at http://localhost:8501.
+- Cause: Streamlit's first-run prompt. The repo's `.streamlit/config.toml` (`headless = true`) disables it, so you only see this if that file is missing or you run Streamlit from a different folder.
+- Fix: run the command from the repo root, or just press Enter at the prompt. If port 8501 is busy, add `--server.port 8502`.
 
 **Windows PowerShell blocks the setup script**
 - Symptom: `setup.ps1 cannot be loaded because running scripts is disabled on this system`.

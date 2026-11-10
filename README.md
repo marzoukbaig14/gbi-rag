@@ -11,7 +11,7 @@ gh repo clone marzoukbaig14/gbi-rag && cd gbi-rag
 ./scripts/setup.sh
 cp /path/to/gbi-pdfs/*.pdf data/raw/     # NDA docs, shared outside git; never commit them
 uv run python -m gbi_rag.index
-uv run streamlit run app/streamlit_app.py
+uv run streamlit run app/streamlit_app.py   # then open http://localhost:8501
 ```
 
 **Windows, Linux, verify steps, settings, and troubleshooting: see [docs/setup.md](docs/setup.md).**
@@ -33,6 +33,7 @@ tests/                     pytest unit tests
 docs/setup.md              full setup guide
 docs/how-it-works.md       plain-English walkthrough of the pipeline
 docs/adr/                  architecture decision records
+.streamlit/config.toml     Streamlit settings (headless, no usage stats)
 data/raw/                  NDA source PDFs (gitignored)
 chroma_db/                 vector index (gitignored)
 ```

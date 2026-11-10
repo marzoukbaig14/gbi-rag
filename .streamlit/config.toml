@@ -1,0 +1,10 @@
+# Streamlit settings for this repo (committed; secrets go in .streamlit/secrets.toml, which is gitignored).
+
+[server]
+# Skip the first-run "enter your email" prompt, which otherwise blocks the server from starting.
+# Side effect: the browser doesn't open automatically; open http://localhost:8501 yourself.
+headless = true
+
+[browser]
+# Don't send usage statistics to Streamlit.
+gatherUsageStats = false
