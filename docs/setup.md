@@ -2,6 +2,10 @@
 
 > Full setup guide coming in this branch. For now see README.md.
 
+## Setup scripts
+
+Run `./scripts/setup.sh` (Mac/Linux) or `powershell -ExecutionPolicy Bypass -File scripts\setup.ps1` (Windows). They check uv and Ollama, run `uv sync`, create `.env`, pull `LLM_MODEL`, download the embedding model, and create `data/raw/`. Safe to re-run.
+
 ## Configuration
 
 All settings live in `src/gbi_rag/config.py` and can be overridden in `.env` (copy from `.env.example`, which documents every setting).

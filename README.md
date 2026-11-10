@@ -4,6 +4,8 @@ A hand-rolled retrieval-augmented generation (RAG) assistant that answers questi
 
 ## Setup
 
+Fastest path: `./scripts/setup.sh` (Mac/Linux) or `scripts\setup.ps1` (Windows) checks uv and Ollama, installs packages, pulls the model, and creates `.env` and `data/raw/`. Manual steps:
+
 ```bash
 git clone https://github.com/marzoukbaig14/gbi-rag.git
 cd gbi-rag
