@@ -24,6 +24,9 @@ gbi-rag is a hand-rolled RAG assistant that answers questions about GBI's Green 
 - `src/gbi_rag/generate.py`: grounded prompt and LLM call
 - `src/gbi_rag/config.py`: settings (paths, model names, env vars)
 - `app/streamlit_app.py`: Streamlit chat UI
+- `scripts/setup.sh`, `scripts/setup.ps1`: one-shot setup for Mac/Linux and Windows
+- `scripts/run_smoke.py`: run eval questions through ask()
+- `docs/setup.md`: full setup guide; `docs/how-it-works.md`: pipeline walkthrough
 - `eval/questions.jsonl`: evaluation questions
 - `docs/adr/`: architecture decision records
 - `data/raw/`: NDA source PDFs (gitignored)

@@ -1,40 +1,43 @@
 # gbi-rag
 
-A hand-rolled retrieval-augmented generation (RAG) assistant that answers questions about GBI's Green Globes certification questionnaire. Answers are grounded in GBI documents and include citations (source file and page). This is a standalone prototype and is not integrated with GBI's platform.
+A hand-rolled retrieval-augmented generation (RAG) assistant that answers questions about GBI's Green Globes certification questionnaire. Answers are grounded in GBI documents and cite the source file and page, for example `[ggp-nc-section6.pdf p.19]`. Everything runs locally: embeddings with sentence-transformers, vectors in Chroma, and the LLM (Qwen 2.5 7B) served by Ollama, so document text never leaves your machine. This is a standalone prototype and is not integrated with GBI's platform.
 
-## Setup
+## Quickstart (Mac)
 
-Fastest path: `./scripts/setup.sh` (Mac/Linux) or `scripts\setup.ps1` (Windows) checks uv and Ollama, installs packages, pulls the model, and creates `.env` and `data/raw/`. Manual steps:
-
-```bash
-git clone https://github.com/marzoukbaig14/gbi-rag.git
-cd gbi-rag
-uv sync
-mkdir -p data/raw
-cp .env.example .env   # every setting is documented inside; defaults work as-is
-```
-
-Settings (paths, chunking, top-k, LLM model) are in `src/gbi_rag/config.py` and overridable in `.env`. The default LLM is a local Qwen 2.5 7B model served by Ollama; see [docs/setup.md](docs/setup.md) and [ADR 0002](docs/adr/0002-local-llm.md).
-
-## Source documents (NDA)
-
-GBI source documents are under NDA and are **not** stored in git. They are shared with the team separately; put the PDFs in `data/raw/`. `data/` and `chroma_db/` (the vector store, which contains chunk text) are both gitignored.
-
-## Run
+Prerequisites: [uv](https://docs.astral.sh/uv/) and the [Ollama app](https://ollama.com/download) installed and running.
 
 ```bash
-# Preview loading and chunking (no index written)
-uv run python -m gbi_rag.ingest
-
-# Load PDFs from data/raw/, chunk, embed, and (re)build the index
+gh repo clone marzoukbaig14/gbi-rag && cd gbi-rag
+./scripts/setup.sh
+cp /path/to/gbi-pdfs/*.pdf data/raw/     # NDA docs, shared outside git; never commit them
 uv run python -m gbi_rag.index
-
-# Run the tests
-uv run pytest
-
-# Ask one question from the command line (Ollama must be running)
-uv run python -m gbi_rag.generate "How do I register a project?"
-
-# Start the chat UI at http://localhost:8501 (restart it after rebuilding the index)
 uv run streamlit run app/streamlit_app.py
 ```
+
+**Windows, Linux, verify steps, settings, and troubleshooting: see [docs/setup.md](docs/setup.md).**
+
+## Project layout
+
+```
+src/gbi_rag/config.py      settings with defaults, overridable in .env
+src/gbi_rag/ingest.py      load PDFs and chunk with page metadata
+src/gbi_rag/index.py       embed chunks locally and store in Chroma
+src/gbi_rag/retrieve.py    top-k similarity search
+src/gbi_rag/generate.py    grounded prompt, Ollama call, ask(), and CLI
+app/streamlit_app.py       Streamlit chat UI
+scripts/setup.sh           setup for Mac and Linux
+scripts/setup.ps1          setup for Windows
+scripts/run_smoke.py       ask every eval question and print answers and citations
+eval/questions.jsonl       smoke-test questions
+tests/                     pytest unit tests
+docs/setup.md              full setup guide
+docs/how-it-works.md       plain-English walkthrough of the pipeline
+docs/adr/                  architecture decision records
+data/raw/                  NDA source PDFs (gitignored)
+chroma_db/                 vector index (gitignored)
+```
+
+## Learn more
+
+- [docs/how-it-works.md](docs/how-it-works.md): how the pipeline works and why it's built this way
+- [docs/adr/](docs/adr/): recorded decisions ([0001 RAG stack](docs/adr/0001-rag-stack.md), [0002 local LLM](docs/adr/0002-local-llm.md))
