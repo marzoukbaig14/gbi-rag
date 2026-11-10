@@ -9,8 +9,10 @@ git clone https://github.com/marzoukbaig14/gbi-rag.git
 cd gbi-rag
 uv sync
 mkdir -p data/raw
-cp .env.example .env   # then fill in LLM_PROVIDER and LLM_API_KEY
+cp .env.example .env   # every setting is documented inside; defaults work as-is
 ```
+
+Settings (paths, chunking, top-k, LLM model) are in `src/gbi_rag/config.py` and overridable in `.env`. The default LLM is a local Qwen 2.5 7B model served by Ollama; see [docs/setup.md](docs/setup.md) and [ADR 0002](docs/adr/0002-local-llm.md).
 
 ## Source documents (NDA)
 

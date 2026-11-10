@@ -13,7 +13,8 @@ gbi-rag is a hand-rolled RAG assistant that answers questions about GBI's Green 
 - Never paste source document text into issues, PRs, or commit messages. The source docs are under NDA.
 - The pipeline is hand-rolled. Do not add LangChain or LlamaIndex.
 - Small PRs, one feature per branch.
-- The core pipeline functions are written by the humans on this team for learning. Do not implement them unless explicitly asked.
+- Implementation is done by agents from designs approved by the humans. Explain non-obvious choices in docs/how-it-works.md.
+- Any change to setup, dependencies, commands, or config must update docs/setup.md and README.md in the same commit.
 
 ## Layout
 

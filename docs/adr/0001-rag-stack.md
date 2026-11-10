@@ -17,7 +17,7 @@ Status: Accepted
 - **Vector store:** Chroma, persisted to `chroma_db/`.
 - **Pipeline:** hand-rolled (no LangChain or LlamaIndex).
 - **UI:** Streamlit.
-- **LLM:** behind a single `generate()` function. Provider TBD, pending GBI's answer on whether NDA content may be sent to hosted APIs.
+- **LLM:** behind a single `generate()` function. Provider decided in [ADR 0002](0002-local-llm.md): a local quantized Qwen 2.5 model served by Ollama.
 
 ## Consequences
 
