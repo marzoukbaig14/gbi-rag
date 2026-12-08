@@ -450,7 +450,7 @@ To tune prompts or thresholds, use the dev questions, never the test set: `uv ru
 
 Each run writes `data/eval/runs/<config>-<timestamp>/` with `results.jsonl` (per question: retrieved chunks, answer, status, mode, citations, caveats, words, latency, prompt tokens), `metrics.json` (hit@5, latency median and p90, max prompt tokens, answer words) and `answers.md` (a readable dump for grading).
 
-**3. Grade the answers.** Read every answer in each config's `answers.md` against the expected answer and the retrieved chunks, and write `data/eval/grades.csv` with the header `config,id,correctness,citation_ok,caveat_ok,abstain_ok,reason`: correctness `0`/`1`/`2` for the GBI questions, `citation_ok` yes/no, `caveat_ok` for Q10–Q12 (yes if the answer or the app's warnings flag it), `abstain_ok` for the out-of-scope questions, and a one-line reason. Leave a cell empty when it doesn't apply. Optional: notes in `data/eval/analysis.md` are appended to the report.
+**3. Grade the answers.** The grader (an LLM judge, or a teammate) reads every answer in each config's `answers.md` against the expected answer and the retrieved chunks, and write `data/eval/grades.csv` with the header `config,id,correctness,citation_ok,caveat_ok,abstain_ok,reason`: correctness `0`/`1`/`2` for the GBI questions, `citation_ok` yes/no, `caveat_ok` for Q10–Q12 (yes if the answer or the app's warnings flag it), `abstain_ok` for the out-of-scope questions, and a one-line reason. Leave a cell empty when it doesn't apply. Optional: notes in `data/eval/analysis.md` are appended to the report.
 
 **4. Make the report.**
 

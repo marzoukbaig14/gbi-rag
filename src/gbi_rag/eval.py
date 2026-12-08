@@ -271,7 +271,7 @@ def write_chart(summaries: dict[str, dict], path: Path) -> None:
     ax.set_title("gbi-rag configs on 16 GBI test questions + 4 out-of-scope (%)", fontsize=12, loc="left",
                  color="#1f2933", pad=22)
     fig.text(0.01, 0.01, f"Same corpus, embeddings ({config.EMBED_MODEL}) and LLM ({config.LLM_MODEL}). "
-             "Graded by reading each answer. v1.0 = ADR 0004 run; v1.1 = ADR 0005.", fontsize=8, color="#52606d")
+             "Graded by an LLM judge. v1.0 = ADR 0004 run; v1.1 = ADR 0005.", fontsize=8, color="#52606d")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(path)
     plt.close(fig)
@@ -308,7 +308,7 @@ def report(configs: list[str] = REPORTED) -> Path:
         "", "Runs: " + ", ".join(f"{n} `{runs[n].name}`" for n in configs) + ".", "",
         f"Same corpus (98 docs), embeddings (`{config.EMBED_MODEL}`), LLM (`{config.LLM_MODEL}`, num_ctx "
         f"{config.LLM_NUM_CTX}) and top-k ({config.TOP_K}). 16 GBI test questions plus 4 out-of-scope questions of "
-        "ours. Answers graded by reading each one against the expected answer and the retrieved chunks.", "",
+        "ours. Answers graded by an LLM judge against the expected answer and the retrieved chunks.", "",
         "| Config | What it is |", "|---|---|",
         "| naive | v0 baseline: 800-char windows, cosine top-5, v0 prompt |",
         "| v1.0 | ADR 0004: structure-aware chunks, boosts, `[S#]` citations (temperature 0.1) |",

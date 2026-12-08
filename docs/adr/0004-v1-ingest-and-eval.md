@@ -93,12 +93,12 @@ Status: Accepted
   - hit@5: an expected source doc is among the top 5
   - median and p90 latency
   - maximum prompt tokens
-- **Human-style grading:** the implementing agent reads every answer against the expected answer and the retrieved chunks, and writes `grades.csv`:
+- **Grading by an LLM judge:** an LLM judge reads every answer against the expected answer and the retrieved chunks, and writes `grades.csv`:
   - correctness: 0, 1 or 2
   - citation_ok, caveat_ok (Q10–Q12) and abstain_ok (out-of-scope)
   - a one-line reason
 
-  An LLM judge isn't used: with 40 answers, reading them is faster and more trustworthy than tuning a judge. A team member should spot-check the grades.
+  The judge applies this rubric to each answer directly; there is no automated judge prompt to tune. A team member should spot-check the grades.
 - `uv run python -m gbi_rag.eval report` turns the runs and grades into `data/eval/results.md` and a bar chart PNG.
 
 ## Consequences
