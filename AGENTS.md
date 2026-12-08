@@ -18,19 +18,21 @@ gbi-rag is a hand-rolled RAG assistant that answers questions about GBI's Green 
 
 ## Layout
 
-- `src/gbi_rag/ingest.py`: load PDFs and chunk with page metadata
-- `src/gbi_rag/index.py`: embed and store in Chroma
-- `src/gbi_rag/retrieve.py`: top-k similarity search
-- `src/gbi_rag/generate.py`: grounded prompt and LLM call
+- `src/gbi_rag/ingest.py`: load the sorted corpus; v1 structure-aware and naive chunking (ADR 0004)
+- `src/gbi_rag/index.py`: embed and store in Chroma (`gbi_v1`, `gbi_naive`)
+- `src/gbi_rag/retrieve.py`: similarity search with v1 metadata boosts
+- `src/gbi_rag/generate.py`: grounded prompt, context budget, LLM call, citations, caveats
+- `src/gbi_rag/eval.py`: eval harness and naive-vs-v1 report
 - `src/gbi_rag/config.py`: settings (paths, model names, env vars)
 - `src/gbi_rag/discovery/`: unzip, inventory, dedupe, tag (local Qwen), and sort new doc batches (ADR 0003)
 - `app/streamlit_app.py`: Streamlit chat UI
 - `scripts/setup.sh`, `scripts/setup.ps1`: one-shot setup for Mac/Linux and Windows
 - `scripts/run_smoke.py`: run eval questions through ask()
 - `docs/setup.md`: full setup guide; `docs/how-it-works.md`: pipeline walkthrough
-- `eval/questions.jsonl`: evaluation questions
+- `eval/questions.jsonl`: v0 smoke-test questions
 - `docs/adr/`: architecture decision records
-- `data/raw/`: NDA source PDFs (gitignored)
+- `data/raw/`: v0 test PDFs, no longer indexed (gitignored)
+- `data/eval/`: eval questions, runs, grades, results (gitignored; never copy its content out)
 - `data/incoming/`, `data/reference/`: zipped doc batches for discovery, and GBI briefs about the docs (gitignored)
 - `data/catalog.csv`, `data/sorted/`, `data/reports/`: discovery outputs (gitignored)
 - `chroma_db/`: persisted vector store (gitignored)
@@ -41,8 +43,9 @@ gbi-rag is a hand-rolled RAG assistant that answers questions about GBI's Green 
 uv sync
 uv run python -m gbi_rag.discovery   # catalog and sort zips in data/incoming/ (needs Ollama)
 uv run python -m gbi_rag.ingest   # preview chunking
-uv run python -m gbi_rag.index    # rebuild the index
+uv run python -m gbi_rag.index    # rebuild the index (--config naive|v1|all)
 uv run python -m gbi_rag.generate "question"   # CLI answer + sources
+uv run python -m gbi_rag.eval --config v1   # eval run -> data/eval/runs/; `eval report` -> results.md
 uv run pytest
 uv run streamlit run app/streamlit_app.py
 ```

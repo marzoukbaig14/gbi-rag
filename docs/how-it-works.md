@@ -9,22 +9,25 @@ A language model on its own doesn't know what's in GBI's documents, and if you a
 ```
 Indexing (run once, or when docs change)          Querying (every question)
 
-data/raw/*.pdf                                    question
-   │  ingest.load_pdf                                │  retrieve.embed_query   (adds bge query prefix)
+data/catalog.csv + data/sorted/nc/*.md            question (+ optional picked criterion)
+   │  ingest.load_corpus   (canonical NC docs)       │  retrieve.embed_query   (adds bge query prefix)
    ▼                                                 ▼
-pages {source, page, text}                        query vector
-   │  ingest.chunk_pages                             │  retrieve.retrieve      (cosine top-k in Chroma)
-   ▼                                                 ▼
-chunks {id, text, source, page}                   top-k chunks + scores
-   │  index.embed_documents                          │  generate.build_prompt  (labels: [file p.N])
+docs {header, body}                               query vector
+   │  ingest.chunk_v1      (or chunk_naive)          │  retrieve.retrieve      (cosine top-40 + metadata fetch,
+   ▼                                                 ▼                          boosts, then top-5)
+chunks {id, text, page, question, header fields,  top-5 chunks + scores
+        caveat, ...}                                 │  generate.fit_to_context (drop chunks until it fits)
+   │  index.embed_documents                          │  generate.build_prompt_v1 ([S1] label, date, CAVEAT)
    ▼                                                 ▼
 vectors                                           grounded prompt
-   │  index.build_index                              │  generate.generate      (Ollama, local Qwen 2.5)
+   │  index.build_index                              │  generate._generate_ollama (local Qwen 2.5, num_ctx 8192)
    ▼                                                 ▼
-chroma_db/  ─────────────────────────────────►    answer with citations, or the refusal
+chroma_db/ (gbi_v1, gbi_naive) ──────────────►    answer with [S#] → generate.render_citations → real labels
 ```
 
-`generate.ask(question)` runs the whole query half. The CLI (`python -m gbi_rag.generate`), the Streamlit app, and the smoke test all call it (the app calls `retrieve` and `generate` separately so it can show a spinner and the sources).
+`generate.ask(question, pipeline=..., focus=...)` runs the whole query half and returns the answer, the sources, the cited labels, the caveats of the cited chunks, prompt tokens and latency. The CLI (`python -m gbi_rag.generate`), the Streamlit app, the eval harness and the smoke test all call it.
+
+There are two pipeline configs over the same corpus, embeddings and LLM (decision record: [ADR 0004](adr/0004-v1-ingest-and-eval.md)). **`v1`** is the real one. **`naive`** is the v0 approach (fixed 800-character windows, plain top-5, the v0 prompt) kept as a baseline, so the eval can show what the structure-aware pieces buy. `PIPELINE` in `.env` picks one; each has its own Chroma collection.
 
 ## Before indexing: document discovery
 
@@ -59,29 +62,27 @@ data/catalog.csv, data/sorted/<program>/<doc_type>/, data/reports/discovery-stat
 
 ## Indexing half
 
-Command: `uv run python -m gbi_rag.index`
+Command: `uv run python -m gbi_rag.index` (both configs; `--config v1` or `--config naive` for one)
 
-### 1. Load PDFs → `ingest.load_pdf`, `ingest.load_all`
+### 1. Load the corpus → `ingest.load_corpus`
 
-pypdf extracts the text of each page. We keep one record per page: `{source, page, text}`, where `source` is the file name and `page` is the 1-based page number in the PDF. Pages with no extractable text (blank pages, pure images) are skipped.
+The index reads the discovery catalog, not a folder of PDFs. It keeps the catalog rows that are canonical (not a duplicate or older version), live under `nc/`, are Markdown, and are real documents. That gives 98 docs: the 76 NC 2021 Technical Reference Manual docs (one per credit group) and 22 Wake Tech project evidence docs. Each doc's YAML header is parsed with the same `parse_front_matter` discovery uses.
 
-**Why keep page metadata:** citations. Every chunk remembers exactly which file and page it came from, so the answer can say `[ggp-nc-section6.pdf p.19]` and a reader can check it.
+**Why excluded:** READMEs and manifests describe the bundle, not Green Globes. The business continuity plan (criterion 1.1.3.2) is about 20% of all corpus text but supports one credit, so its chunks would crowd the top 5 for unrelated questions.
 
-**Gotcha:** `page` is the PDF's own page index (what your PDF viewer shows in its page box), not the number printed on the page. In the test PDF, PDF page 21 has "Page 52" printed in its header. Citations always use the PDF index.
+### 2. Chunk → `ingest.chunk_v1` (and `ingest.chunk_naive` for the baseline)
 
-### 2. Chunk → `ingest.chunk_text`, `ingest.chunk_pages`
+- **Manual (criteria) docs:** one chunk per `###` question, holding its guidance and scoring. The text before the first question becomes one chunk per `##` section: the credit group's question list, its Wake Tech examples and its intro. The question number, question text (from the group's question list) and max points (parsed from `max N` or `(N points)` in the scoring text) go into metadata.
+- **Evidence docs:** split on `##` headings, then at `<!-- page N -->` markers. Each chunk keeps the page it starts on, for citations.
+- **Size cap 2,000 characters.** That's about what `bge-small` reads (512 tokens); text past that isn't embedded, so a longer chunk would be retrieved on its first half only. An oversized piece is split at `####`, then at blank lines (`ingest.pack`).
+- **A table is never split.** A tracking log's rows only make sense with their header row, so `ingest._blocks` keeps consecutive table rows together and `pack` never cuts one, even when the table alone is over the cap.
+- **Every chunk starts with a prefix** `title | Criterion X (Area) | section`. The prefix is embedded too, so "VOC" or "6.2.1" in a question matches even when the chunk body doesn't repeat them, and the model sees which doc a chunk is from.
+- **Every header field is copied onto every chunk** (criterion, area, document date, source files and pages, extraction, notes, points), plus `collection` (`nc2021-criteria` or `wake-tech-evidence`), `program=NC` and `program_version=2021`. Retrieval boosts, citations, caveats and the UI picker all read this metadata.
+- **Heading-only pieces are dropped.** A `##` heading followed directly by a page marker would otherwise become a chunk with no content.
 
-Each page's text is cut into windows of **800 characters**, each starting 650 characters after the previous one, so neighboring chunks share **150 characters** of overlap. Chunk ids look like `ggp-nc-section6.pdf-p19-c0`.
+The **naive** chunker cuts the raw file text (header included) into 800-character windows with 150 characters of overlap, the v0 method. It keeps only the source file and the last page marker before each window.
 
-**Why chunk at all:** a whole page or document is too much text to compare to a short question; the match gets diluted. Small chunks let retrieval find the specific passage, and keep the prompt short.
-
-**Why 800 characters:** roughly a paragraph or two (about 150–200 words). Big enough to hold a complete instruction or definition, small enough that 5 of them fit easily in the model's context and stay on-topic. It's a common starting point, not a tuned value.
-
-**Why overlap:** fixed-size cuts land mid-sentence. If an important sentence straddles a boundary, the overlap means at least one chunk contains it whole.
-
-**Why chunks never cross pages:** so each chunk has exactly one page to cite. The cost is that a passage running across a page break gets split.
-
-**Why characters, not tokens or sentences:** simplest thing that works, and easy to test. Smarter splitting is a later knob.
+**Caveats (`ingest.chunk_caveat`).** A chunk carries a caveat when its header says the text was transcribed from an image, when its notes mention validity, expiry or a conflict, or when its own text notes a conflict ("Note: … whereas …"). The caveat travels with the chunk so the prompt and the app can show it.
 
 ### 3. Embed → `index.embed_documents`
 
@@ -91,11 +92,9 @@ An **embedding** turns text into a list of numbers (a vector, 384 numbers for ou
 
 ### 4. Store → `index.build_index`
 
-We store each chunk's id, text, metadata (`source`, `page`), and our vector in a **Chroma** collection persisted to `chroma_db/`. The collection uses **cosine distance**. We pass `embedding_function=None` so Chroma never computes embeddings itself; we always supply them. Chroma's anonymous telemetry is turned off.
+Each chunk's id, text, metadata and vector go into a **Chroma** collection (`gbi_v1` or `gbi_naive`) persisted to `chroma_db/`. The collection uses **cosine distance**. We pass `embedding_function=None` so Chroma never computes embeddings itself. Chroma metadata must be strings, numbers or booleans, so `index.chunk_metadata` flattens lists (source files are joined with `; `).
 
-**Why we compute embeddings ourselves:** one place controls the model and its settings (normalization, and the query prefix below), and it's visible in our code rather than hidden inside Chroma.
-
-**Why rebuild from scratch:** `build_index` deletes and recreates the collection every time. Incremental updates would need to track which chunks changed, were removed, or were made with different settings. For a handful of PDFs a full rebuild takes seconds and guarantees the index matches the current docs and settings exactly. Note `chroma_db/` stores chunk text, so it's NDA material and gitignored.
+**Why rebuild from scratch:** `build_index` deletes and recreates the collection every time. For about 2,400 chunks a full rebuild takes about a minute and guarantees the index matches the current docs and code exactly. `chroma_db/` stores chunk text, so it's NDA material and gitignored.
 
 ## Query half
 
@@ -105,48 +104,90 @@ Command: `uv run python -m gbi_rag.generate "question"` or the Streamlit app.
 
 The question is embedded with the same model, but first prefixed with `Represent this sentence for searching relevant passages: `.
 
-**Why the query prefix:** bge models were trained with this instruction on the *question* side, so short questions land closer to the passages that answer them. It goes on queries **only**; documents are embedded without it, as the model was trained. Forgetting it, or adding it to documents, quietly degrades retrieval.
+**Why the query prefix:** bge models were trained with this instruction on the *question* side, so short questions land closer to the passages that answer them. It goes on queries **only**.
 
-### 6. Retrieve → `retrieve.retrieve`
+### 6. Retrieve with boosts → `retrieve.retrieve`
 
-Chroma returns the **top-k** (default 5) chunks closest to the question vector, with their cosine distance. We report `score = 1 - distance`, the **cosine similarity**: 1.0 means pointing the same way, around 0.4–0.5 means unrelated for this model. In testing, relevant chunks scored about 0.75–0.85 and an off-topic question's best match scored about 0.45.
+- **naive:** Chroma's cosine top 5, nothing else.
+- **v1:**
+  1. Take the 40 nearest chunks (`CANDIDATES`).
+  2. If the question names a criterion or question number (`2.2.1.5`, `1.3.1A.1`), or a question is picked in the UI, also fetch that criterion's chunks by metadata, so they're candidates even if similarity alone would miss them.
+  3. Score each candidate: cosine similarity plus a **boost** (`retrieve.boost`), then take the top 5.
 
-**Why cosine similarity:** it compares the direction of vectors, not their length, which is what embedding models are trained for. With normalized vectors it's also cheap.
+| Boost | When |
+|---|---|
+| +0.15 | chunk is the question or criterion the question names |
+| +0.08 | same credit group, or a parent/sub-criterion |
+| +0.03 | question names the chunk's assessment area, or a routing term from the data guide (EPD/HPD/waste → Materials; VOC/ventilation/lighting → Indoor Environment) |
+| +0.25 | chunk is the question picked in the UI |
+| +0.10 | chunk is in the picked question's credit group |
 
-**Why top-k = 5:** enough to catch an answer spread over neighboring chunks or pages, few enough to keep the prompt short and focused for a small model. Too many chunks adds noise the model may cite wrongly.
+**Why boost, not filter:** a filter that is wrong (a mis-parsed number, a question that spans two areas) silently removes the answer. A boost only reorders, so a strong similarity match still wins. Relevant chunks score about 0.75–0.85 cosine, so +0.15 moves a named question's chunks to the top without pulling in unrelated ones. The weights were set before the eval and not tuned on the test questions.
 
-The embedding model and Chroma collection are cached (`functools.lru_cache`, and `st.cache_resource` in the app), so they load once per process instead of on every question.
+**Why numbers are matched by regex:** embeddings are weak at exact identifiers; `2.2.1.5` and `2.2.1.4` look almost the same to them. The metadata knows the exact number.
 
-### 7. Build the grounded prompt → `generate.build_prompt`, `generate.SYSTEM_PROMPT`
+### 7. Build the grounded prompt → `generate.system_prompt_v1`, `generate.build_prompt_v1`
 
-Each chunk is placed under its label, e.g. `[ggp-nc-section6.pdf p.19]`, followed by the question and a one-line reminder to cite after every sentence. The system prompt has four rules: use only the sources, cite every claim with its label (one label per bracket), reply with an exact refusal if the answer isn't there, be concise. It ends with a two-line example of the citation style.
+Each chunk goes into the prompt as a numbered source:
 
-**Why so short and explicit:** small models follow a few clear rules better than a long nuanced prompt. In testing, the 7B model ignored "cite every claim" until the prompt included a concrete example and a reminder at the end of the user message (small models weigh the most recent instruction heavily). Before that it lumped all citations into one bracket at the end, e.g. `[file p.19, p.20, p.21]`; `generate.cited_labels` still parses those combined forms in case it happens.
+```
+[S2] [<file> pp.A-B §6.2.1.1]
+Date: 2021-… | From: GBI NC 2021 Technical Reference Manual
+CAVEAT: … (only if the chunk has one)
+Text:
+…
+```
 
-**Why the exact refusal string:** `I couldn't find that in the GBI documents.` A fixed string is easy to detect in code and tests (the smoke test checks for it), and tells the user plainly that the documents don't cover the question, instead of letting the model fall back on its general knowledge. If retrieval returns nothing, `generate` returns the refusal without calling the model.
+The v1 system prompt keeps the v0 rules (use only the sources, cite every claim, exact refusal) and adds: a Wake Tech question needs Wake Tech evidence; if a source has a CAVEAT, say so in a "Caveat:" sentence; if sources disagree, answer with the newest by date and mention the older figure. The GBI glossary is appended when `data/reference/glossary.txt` exists. It's kept outside the code because it names project firms from the NDA docs.
 
-### 8. Generate → `generate.generate`, `generate.ask`
+**Why `[S2]` instead of the real label:** at first the prompt asked the model to copy labels like `[Green_Globes_..._Manual.pdf pp.A-B §2.2.1.5]`. The 7B model copied the example label from the prompt into unrelated answers, mis-copied long file names, wrapped labels as `[Source: …]`, and invented page ranges like `p.1-100`. Short source numbers are easy for it to copy correctly, and `generate.render_citations` swaps each `[S2]` for the real label after the answer comes back. An unknown number stays as `[S9]`, so a bad citation is visible, not hidden.
 
-The prompt goes to Ollama through the `ollama` Python package (a client for the Ollama app on localhost) with `temperature=0.1` (near-deterministic, sticks to the text) and `num_ctx=8192` tokens of context (room for the system prompt, 5 chunks of ~200 tokens, and the answer). `generate` branches on `LLM_PROVIDER`; only `ollama` exists today, so adding a hosted provider later means adding one branch in this one file.
+**Labels:** `[file p.N]` for evidence chunks with a page marker; `[file pp.A-B §question]` for manual chunks (the manual's page span from `source_pages` plus the question number); just `[file]` when neither is known. `generate.LABEL_RE` parses all of these back out of answers, and `cited_labels` expands `p.3-5` into pages but won't expand a range over 20 pages.
 
-**Why a local quantized model (Qwen 2.5 7B Instruct, Q4_K_M):** see [ADR 0002](adr/0002-local-llm.md). In short: free, private (NDA text never leaves the machine), and good enough, because in RAG the model only has to read about 1,000 words of retrieved text and summarize it with citations. It doesn't need to *know* anything about Green Globes. "Q4" quantization stores the weights in about 4 bits instead of 16, cutting memory from ~15 GB to ~4.7 GB with a small quality loss. The 3B variant is for machines under 16 GB RAM.
+**Why the exact refusal string:** `I couldn't find that in the GBI documents.` A fixed string is easy to detect in code and tells the user plainly that the documents don't cover the question. If retrieval returns nothing, `generate` returns it without calling the model. The prompt also says not to append it to an answer it already gave, which the 7B model otherwise sometimes does.
+
+### 8. Fit the context and generate → `generate.fit_to_context`, `generate.generate_full`, `generate.ask`
+
+Ollama's default context is 4,096 tokens, and it **silently truncates** a longer prompt, usually cutting the sources. So `num_ctx=8192` is passed on every call, and before calling, `fit_to_context` estimates the prompt at 1 token per 3 characters (conservative for tables and numbers) and drops the lowest-ranked chunks until system prompt + sources + question fit in 8,192 − 1,024 (`ANSWER_RESERVE`, room for the answer). Ollama's real `prompt_eval_count` is recorded; in the eval the largest v1 prompt was 3,472 tokens, so nothing was dropped.
+
+The prompt goes to Ollama through the `ollama` Python package with `temperature=0.1`. `generate` branches on `LLM_PROVIDER`; only `ollama` exists.
+
+**Why a local quantized model (Qwen 2.5 7B Instruct, Q4_K_M):** see [ADR 0002](adr/0002-local-llm.md). Free, private (NDA text never leaves the machine), and good enough, because in RAG the model only has to read about 1,500 words of retrieved text and summarize it with citations.
+
+### 9. Show it → `app/streamlit_app.py`
+
+- **Free chat** works with nothing picked.
+- **The sidebar's criterion picker** (area → credit group → question) is built by `retrieve.criteria_questions` from the criteria chunks' metadata, so it always matches the index. Picking a question shows its text and max points and passes `focus` to `ask`, which applies the +0.25/+0.10 boosts.
+- **Caveats of the cited chunks** are shown as yellow warnings under the answer, whether or not the model mentioned them. The prompt rule is followed only about two times in three, so the app doesn't rely on it.
+
+## Evaluation → `gbi_rag.eval`
+
+`uv run python -m gbi_rag.eval --config {naive,v1}` asks the 16 GBI test questions plus 4 out-of-scope questions and records the retrieved chunks, answer, citations, latency and prompt tokens. hit@5 (an expected doc in the top 5) and latency are computed automatically. Answer correctness, citation support, caveat flagging and abstention are graded by a person reading each answer into `data/eval/grades.csv`; with 40 answers that's faster and more trustworthy than tuning an LLM judge. `eval report` turns the runs and grades into `data/eval/results.md` and a bar chart. All of it stays in `data/eval/`, because the questions and answers quote NDA text. How to run it: [setup.md](setup.md#evaluation).
 
 ## Known issues
 
-- **Occasional wrong page citation.** In the smoke test, the renovation question was answered correctly from p.2 and p.14, but the model cited p.32 (which was also retrieved, but doesn't mention renovations). A likely cause is that each page's text begins with its own printed page number ("...Program Page 33"), which competes with our `p.N` labels. Candidates: strip the repeated header line during ingest, or move to a citation format the model is less likely to confuse.
+From the v1 eval (details in `data/eval/results.md`):
+
+- **Invented caveats.** The 7B model adds a "Caveat:" sentence to about a third of answers whose sources have no CAVEAT line. Next step: allow the sentence only when a cited source has one, and strip it otherwise.
+- **Partial numeric answers.** Answers give the first figure and drop totals or second figures.
+- **One doc can fill the top 5.** A question that needs two docs (a log and a later deck) gets five chunks of the log. Next step: cap chunks per doc.
+- **Credit-group totals live in the group's intro chunk**, which question chunks outrank, so "how many points is 6.2.1 worth" gets one question's points. Next step: put the group total in every question chunk's prefix.
+- **Out-of-scope questions answered from nearby content** (an Existing Buildings question answered with NC figures). Next step: refuse in code when a Wake Tech question retrieves no Wake Tech evidence.
+- **Refusal plus citations.** The model sometimes declines and then appends citations; the eval's exact-match refusal check misses these.
 
 ## Knobs to tune later
 
 | Knob | Where | What it affects |
 |---|---|---|
-| `CHUNK_SIZE`, `CHUNK_OVERLAP` | `.env` / `config.py` | Granularity of retrieval. Requires rebuilding the index |
-| Chunking strategy (sentence/paragraph-aware, headers, crossing page breaks) | `ingest.chunk_text` | Cleaner chunks, fewer split sentences |
-| Header/footer stripping | `ingest.load_pdf` | Removes repeated boilerplate and printed page numbers |
-| `EMBED_MODEL` (e.g. `bge-base-en-v1.5`) | `.env` | Retrieval quality vs speed. Requires rebuilding the index |
+| Boost weights | `retrieve.BOOST_*` | How strongly named numbers, areas and the picked question reorder results |
+| `CANDIDATES` | `.env` | How many nearest chunks are re-scored (v1) |
 | `TOP_K` | `.env` | Recall vs prompt noise |
-| Score threshold (drop chunks below e.g. 0.6) | `retrieve.retrieve` | Lets off-topic questions refuse without calling the LLM |
-| Re-ranking (cross-encoder over the top 20) | new step after retrieve | Better ordering of the top-k |
-| System prompt wording and example | `generate.SYSTEM_PROMPT` | Citation format, refusal reliability |
+| `MAX_CHUNK_CHARS` | `ingest.py` | v1 chunk size cap (keep ≤ what the embedder reads) |
+| `CHUNK_SIZE`, `CHUNK_OVERLAP` | `.env` | naive baseline only. Requires rebuilding the index |
+| `EMBED_MODEL` (e.g. `bge-base-en-v1.5`) | `.env` | Retrieval quality vs speed. Requires rebuilding the index |
+| Per-doc cap in the top k | `retrieve.retrieve` (not built) | Multi-doc questions |
+| Re-ranking (cross-encoder over the candidates) | new step after retrieve | Better ordering of the top k |
+| Prompt rules | `generate.V1_RULES` | Caveat and refusal reliability |
 | `LLM_MODEL` (3B vs 7B, other models) | `.env` | Answer quality vs speed and RAM |
-| `LLM_TEMPERATURE`, `LLM_NUM_CTX` | `.env` | Determinism; how much text fits in the prompt |
-| Eval set | `eval/questions.jsonl`, `scripts/run_smoke.py` | How we measure all of the above. Today it only checks citation/refusal behavior, not correctness |
+| `LLM_NUM_CTX`, `ANSWER_RESERVE` | `.env` | How much text fits in the prompt |
+| Eval set | `data/eval/gbi_questions.jsonl` | 20 questions; one question moves a rate by about 6 points |

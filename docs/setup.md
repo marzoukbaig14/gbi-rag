@@ -7,6 +7,7 @@ This guide takes you from a fresh machine to asking questions about the GBI docu
 - [Step-by-step setup](#step-by-step-setup): [Mac](#mac) · [Windows](#windows) · [Linux](#linux)
 - [Daily use](#daily-use)
 - [Document discovery](#document-discovery)
+- [Evaluation](#evaluation)
 - [Updating](#updating)
 - [Changing settings](#changing-settings)
 - [Troubleshooting](#troubleshooting)
@@ -51,11 +52,13 @@ gbi-rag/ (the repo)
 ├── uv.lock                        exact package versions                    [committed]
 ├── .env                           your local settings                       [gitignored]
 ├── .env.example                   template for .env                         [committed]
-├── data/raw/                      NDA source PDFs                           [gitignored]
+├── data/raw/                      v0 test PDFs (no longer indexed)          [gitignored]
 ├── data/incoming/                 zipped doc batches for discovery          [gitignored]
 ├── data/reference/                GBI briefs about the docs (not indexed)   [gitignored]
 ├── data/extracted/, data/sorted/  discovery outputs (see Document discovery) [gitignored]
-├── data/catalog.csv               one row per discovered file               [gitignored]
+├── data/catalog.csv               one row per discovered file; the index reads it [gitignored]
+├── data/reference/glossary.txt    GBI glossary added to the v1 prompt (optional) [gitignored]
+├── data/eval/                     eval questions, runs, grades, results     [gitignored]
 └── chroma_db/                     vector index (contains chunk text)        [gitignored]
 ```
 
@@ -145,19 +148,18 @@ ollama list
 
 lists `qwen2.5:7b-instruct-q4_K_M` (about 4.7 GB).
 
-**6. Add the PDFs.** The GBI source documents are under NDA. They are shared with you outside git (for example via a shared drive) and must **never** be committed, pasted into issues or PRs, or uploaded anywhere. Copy them into `data/raw/`:
+**6. Add the documents.** The GBI documents are under NDA. They are shared with you outside git (for example via a shared drive) and must **never** be committed, pasted into issues or PRs, or uploaded anywhere. The index is built from the sorted output of [document discovery](#document-discovery), so you need `data/catalog.csv` and `data/sorted/`. Either:
 
-```bash
-cp ~/Downloads/*.pdf data/raw/
-```
+- **Copy a teammate's discovery output** (fastest): copy their `data/catalog.csv` and `data/sorted/` folder into your `data/`, or
+- **Run discovery yourself:** put the GBI zips in `data/incoming/` and the data guide and test-question PDFs in `data/reference/`, then follow [Document discovery](#document-discovery) steps 3–4 (needs Ollama; the first run takes several minutes).
 
 `data/` is gitignored, so git won't pick them up. Verify:
 
 ```bash
-ls data/raw
+ls data/sorted/nc
 ```
 
-You should see your `.pdf` files. And:
+You should see the sorted folders, such as `technical-reference-manual` and `project-evidence`. And:
 
 ```bash
 git status --short
@@ -165,13 +167,15 @@ git status --short
 
 should print nothing for `data/`.
 
-**7. Build the index.** This reads every PDF, splits it into chunks, embeds them, and writes `chroma_db/`. It takes under a minute for a few PDFs.
+Optional: put the GBI glossary (one term per line, from the data guide) in `data/reference/glossary.txt`. The v1 prompt includes it when the file exists.
+
+**7. Build the index.** This reads the catalog's canonical NC docs, chunks them two ways (`v1` and the `naive` baseline), embeds the chunks and writes both collections to `chroma_db/`. It takes about a minute.
 
 ```bash
 uv run python -m gbi_rag.index
 ```
 
-Verify: the last line reads like `Indexed 101 chunks from 42 pages into 'gbi_docs' at .../chroma_db` (your numbers depend on your PDFs). Warnings about `Redirects are currently not supported` or `unauthenticated requests to the HF Hub` are harmless.
+Verify: the output ends with two lines like `Indexed 1020 chunks from 98 docs into 'gbi_v1' at .../chroma_db` and `Indexed 1342 chunks from 98 docs into 'gbi_naive' ...`. Warnings about `Redirects are currently not supported` or `unauthenticated requests to the HF Hub` are harmless. To rebuild only one: `uv run python -m gbi_rag.index --config v1`.
 
 **8. Run the app.**
 
@@ -179,7 +183,7 @@ Verify: the last line reads like `Indexed 101 chunks from 42 pages into 'gbi_doc
 uv run streamlit run app/streamlit_app.py
 ```
 
-The terminal prints `You can now view your Streamlit app in your browser` and a URL. Open http://localhost:8501 in your browser (it doesn't open by itself; `.streamlit/config.toml` turns that off so Streamlit's first-run email prompt doesn't block startup). Verify: type `How do I register a project?` and you get an answer with citations like `[ggp-nc-section6.pdf p.19]` and a **Sources** expander. The first time, the page itself takes about 15 s to appear (it loads the embedding model) and the first answer takes 10–30 s while Ollama loads the LLM into memory. The app only listens on localhost, so others on your network can't open it. Stop the app with Ctrl+C.
+The terminal prints `You can now view your Streamlit app in your browser` and a URL. Open http://localhost:8501 in your browser (it doesn't open by itself; `.streamlit/config.toml` turns that off so Streamlit's first-run email prompt doesn't block startup). Verify: type `What are the VOC limits for flooring?` and you get an answer with citations like `[<evidence file>.pdf p.2]` or `[Green_Globes_..._Manual.pdf pp.A-B §6.2.1.1]`, any caveats as yellow warnings, and a **Sources** expander. In the sidebar, pick an assessment area, credit group and question: the question's text and points appear above the chat and answers are focused on it. Leave the area at `(any)` for free chat. The first time, the page itself takes about 15 s to appear (it loads the embedding model) and the first answer takes 10–30 s while Ollama loads the LLM into memory. The app only listens on localhost, so others on your network can't open it. Stop the app with Ctrl+C.
 
 ### Windows
 
@@ -237,13 +241,9 @@ powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 
 Verify: every step shows a `✓`, it ends with `Setup complete. Next steps:`, and `ollama list` shows `qwen2.5:7b-instruct-q4_K_M`.
 
-**6. Add the PDFs** (NDA: never commit them, see the Mac step 6 note) into `data\raw\`:
+**6. Add the documents** (NDA: never commit them). As in Mac step 6, copy a teammate's `data\catalog.csv` and `data\sorted\` into `data\`, or run [document discovery](#document-discovery).
 
-```powershell
-Copy-Item $HOME\Downloads\*.pdf data\raw\
-```
-
-Verify: `dir data\raw` lists them and `git status --short` shows nothing under `data/`.
+Verify: `dir data\sorted\nc` lists the sorted folders and `git status --short` shows nothing under `data/`.
 
 **7. Build the index.**
 
@@ -251,7 +251,7 @@ Verify: `dir data\raw` lists them and `git status --short` shows nothing under `
 uv run python -m gbi_rag.index
 ```
 
-Verify: the last line reads `Indexed N chunks from M pages into 'gbi_docs' ...`.
+Verify: the output ends with `Indexed N chunks from 98 docs into 'gbi_v1' ...` and the same for `'gbi_naive'`.
 
 **8. Run the app.**
 
@@ -309,7 +309,7 @@ Verify: `git status` shows `On branch main`.
 
 Verify as in Mac step 5.
 
-**6. Add the PDFs** (NDA: never commit them) into `data/raw/`, then verify with `ls data/raw` and `git status --short`.
+**6. Add the documents** (NDA: never commit them) as in Mac step 6, then verify with `ls data/sorted/nc` and `git status --short`.
 
 **7. Build the index.**
 
@@ -339,31 +339,33 @@ uv run streamlit run app/streamlit_app.py
 
 then open http://localhost:8501. Stop it with Ctrl+C.
 
-**Ask one question from the command line.** Prints the answer, then the retrieved sources with `*` next to the ones the answer cited:
+**Ask one question from the command line.** Prints the answer, any caveats, then the retrieved sources with `*` next to the ones the answer cited:
 
 ```bash
-uv run python -m gbi_rag.generate "How do I register a project?"
+uv run python -m gbi_rag.generate "What are the VOC limits for flooring?"
 ```
 
-**Preview loading and chunking** without touching the index:
+It uses the pipeline set by `PIPELINE` (default `v1`). To try the baseline once: `PIPELINE=naive uv run python -m gbi_rag.generate "..."`.
+
+**Preview loading and chunking** without touching the index (`v1` or `naive`):
 
 ```bash
-uv run python -m gbi_rag.ingest
+uv run python -m gbi_rag.ingest v1
 ```
 
-**Run the tests** (fast; they don't need Ollama or the PDFs):
+**Run the tests** (fast; they don't need Ollama, the index or the documents):
 
 ```bash
 uv run pytest
 ```
 
-**Run the smoke test.** It asks every question in `eval/questions.jsonl` (5 the test PDF can answer, 1 it can't) and prints each answer and the pages it cited. It needs Ollama running and the index built from `ggp-nc-section6.pdf`:
+**Run the smoke test.** It asks every question in `eval/questions.jsonl` and prints each answer and what it cited. These questions were written for the v0 test PDF, so on the current corpus they only check that the pipeline runs end to end; the real measurement is [Evaluation](#evaluation). It needs Ollama running and the index built:
 
 ```bash
 uv run python scripts/run_smoke.py
 ```
 
-Expect each answerable question to get an answer with citations, and the last one to get exactly `I couldn't find that in the GBI documents.`
+Expect every question to get either an answer with citations or exactly `I couldn't find that in the GBI documents.`
 
 ---
 
@@ -420,6 +422,33 @@ Verify: it ends with `Done. N files, M after removing duplicates.` and lists the
 
 ---
 
+## Evaluation
+
+This measures the `naive` baseline against `v1` on GBI's 16 test questions plus 4 out-of-scope questions of ours. Design: [ADR 0004](adr/0004-v1-ingest-and-eval.md). Everything it reads and writes is under `data/eval/` (gitignored: the questions and answers quote NDA documents).
+
+**1. The questions file.** `data/eval/gbi_questions.jsonl` has one JSON object per line: `id`, `source` (`gbi` or `ours`), `question`, `expected_answer`, `expected_docs` and `required_docs` (doc file names from `data/catalog.csv`), `caveat` (`expiry`, `dates`, `conflict` or empty) and `answerable`. It is shared outside git with the documents; it was written from `data/reference/GBI_RAG_Test_Questions.pdf`.
+
+**2. Run both configs.** Needs Ollama and both collections built. Each run takes about a minute:
+
+```bash
+uv run python -m gbi_rag.eval --config naive
+uv run python -m gbi_rag.eval --config v1
+```
+
+Each run writes `data/eval/runs/<config>-<timestamp>/` with `results.jsonl` (per question: retrieved chunks, answer, citations, caveats, latency, prompt tokens), `metrics.json` (hit@5, latency median and p90, max prompt tokens) and `answers.md` (a readable dump for grading).
+
+**3. Grade the answers.** Read every answer in both `answers.md` files against the expected answer and the retrieved chunks, and write `data/eval/grades.csv` with the header `config,id,correctness,citation_ok,caveat_ok,abstain_ok,reason`: correctness `0`/`1`/`2` for the GBI questions, `citation_ok` yes/no, `caveat_ok` for Q10–Q12, `abstain_ok` for the out-of-scope questions, and a one-line reason. Leave a cell empty when it doesn't apply. Optional: notes in `data/eval/analysis.md` are appended to the report.
+
+**4. Make the report.**
+
+```bash
+uv run python -m gbi_rag.eval report
+```
+
+It writes `data/eval/results.md` (headline table, per-question results, failures) and `data/eval/naive-vs-v1.png` (bar chart for slides) from the latest run of each config and `grades.csv`. Needs the dev dependency `matplotlib`, which `uv sync` installs.
+
+---
+
 ## Updating
 
 After `git pull`:
@@ -436,7 +465,7 @@ After `git pull`:
    ollama pull <new-tag>
    ```
 
-3. If the PDFs in `data/raw/` changed, or `EMBED_MODEL`, `CHUNK_SIZE`, or `CHUNK_OVERLAP` changed, rebuild the index and restart the app:
+3. If the documents changed (a new discovery run, or a new `data/catalog.csv` and `data/sorted/`), the chunking code changed, or `EMBED_MODEL`, `CHUNK_SIZE`, or `CHUNK_OVERLAP` changed, rebuild the index and restart the app:
 
    ```bash
    uv run python -m gbi_rag.index
@@ -460,15 +489,20 @@ Common cases:
 
 - **Retrieve more or fewer chunks per question:** `TOP_K=8`. No rebuild needed.
 
-- **Change chunk size:** `CHUNK_SIZE=1000` and `CHUNK_OVERLAP=200` (overlap must be smaller than size). **Rebuild the index.**
+- **Use the naive baseline in the app and CLI:** `PIPELINE=naive`. Both collections are built by default, so no rebuild is needed. The criterion picker needs `v1`.
+
+- **Change the naive chunk size:** `CHUNK_SIZE=1000` and `CHUNK_OVERLAP=200` (overlap must be smaller than size). These apply to the `naive` baseline only; `v1` chunks by document structure. **Rebuild the index.**
 
 | Setting changed | Rebuild index? | Other action |
 |---|---|---|
 | `LLM_MODEL` | No | `ollama pull <tag>` |
-| `LLM_TEMPERATURE`, `LLM_NUM_CTX`, `TOP_K` | No | Restart app |
-| `CHUNK_SIZE`, `CHUNK_OVERLAP` | **Yes** | |
+| `LLM_TEMPERATURE`, `LLM_NUM_CTX`, `ANSWER_RESERVE`, `TOP_K`, `CANDIDATES` | No | Restart app |
+| `PIPELINE` | No (both are built) | Restart app |
+| `CHUNK_SIZE`, `CHUNK_OVERLAP` | **Yes** (`naive` only) | |
 | `EMBED_MODEL` | **Yes** | First run downloads the new model |
-| `RAW_DIR`, `CHROMA_DIR`, `COLLECTION` | **Yes** (or point at an existing index) | |
+| `CATALOG_PATH`, `SORTED_DIR`, `CHROMA_DIR` | **Yes** (or point at an existing index) | |
+| `EVAL_DIR` | No | Where eval questions, runs and results live |
+| `RAW_DIR` | No | Only the v0 PDF loader reads it; the index no longer does |
 
 ---
 
@@ -490,14 +524,19 @@ Common cases:
 - Fix: switch to the 3B model (see [Changing settings](#changing-settings)). Closing other heavy apps also helps. Note the *first* answer after starting Ollama is always slower because the model is loading.
 
 **Index empty or collection not found**
-- Symptom: `Index 'gbi_docs' not found` / `is empty`, or the app says the index hasn't been built.
-- Cause: you haven't built the index yet, `data/raw/` was empty when you built it, or `CHROMA_DIR`/`COLLECTION` in `.env` point somewhere else.
-- Fix: add PDFs to `data/raw/`, then `uv run python -m gbi_rag.index`, then reload the app.
+- Symptom: `Index 'gbi_v1' not found` / `is empty` (or `gbi_naive`), or the app says the index hasn't been built.
+- Cause: you haven't built the index since pulling this version (the old `gbi_docs` collection isn't used any more), `data/catalog.csv` or `data/sorted/` were missing when you built it, or `CHROMA_DIR` in `.env` points somewhere else.
+- Fix: get the documents (setup step 6), then `uv run python -m gbi_rag.index`, then reload the app.
 
-**No PDFs found in data/raw**
-- Symptom: `No PDFs found in .../data/raw` or `No PDF text found`.
-- Cause: the folder is empty, the files aren't `.pdf`, or the PDFs are scanned images with no text layer.
-- Fix: copy the PDFs into `data/raw/` (the repo root's `data/raw/`, not a subfolder). Scanned PDFs need OCR first; ask the team.
+**No corpus docs found**
+- Symptom: the index build fails because `data/catalog.csv` is missing, or it reports 0 docs.
+- Cause: discovery hasn't been run, or `data/sorted/` was not copied with the catalog. The catalog's `sorted_path` column must match files in `data/sorted/`.
+- Fix: copy both `data/catalog.csv` and `data/sorted/` from the same discovery run, or rerun discovery.
+
+**Eval report fails**
+- Symptom: `uv run python -m gbi_rag.eval report` says `grades.csv not found` or `No naive run`, or raises `KeyError` / `ModuleNotFoundError: matplotlib`.
+- Cause: a config hasn't been run, the answers haven't been graded, or dev dependencies aren't installed.
+- Fix: run both configs, write `data/eval/grades.csv` (see [Evaluation](#evaluation)), and run `uv sync`.
 
 **`uv: command not found`**
 - Cause: uv isn't installed, or your terminal was opened before installing it.
@@ -549,6 +588,6 @@ Common cases:
   git status
   ```
 
-  Nothing under `data/`, `chroma_db/`, or `.env` should appear. To double-check a specific file is ignored: `git check-ignore -v data/raw/<file>.pdf` should print the `.gitignore` rule that ignores it.
+  Nothing under `data/`, `chroma_db/`, or `.env` should appear. To double-check a specific file is ignored: `git check-ignore -v data/sorted/<file>.md` should print the `.gitignore` rule that ignores it.
 - **Never paste source document text** into commits, issues, or PRs. Refer to documents by file name and page number instead.
 - Decisions are recorded in [docs/adr/](adr/). To change one, propose a new ADR in a PR.

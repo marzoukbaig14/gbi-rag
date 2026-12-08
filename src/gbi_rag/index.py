@@ -34,24 +34,34 @@ def embed_documents(texts: list[str], batch_size: int = 32) -> list[list[float]]
     return vectors.tolist()
 
 
-def build_index(chunks: list[dict]) -> int:
-    """Rebuild the Chroma collection from scratch with the given chunks.
+def chunk_metadata(chunk: dict) -> dict:
+    """Everything but id and text, as Chroma-safe scalars (str/int/float/bool; None -> "")."""
+    return {
+        k: (v if isinstance(v, (str, int, float, bool)) else "" if v is None else str(v))
+        for k, v in chunk.items()
+        if k not in ("id", "text")
+    }
 
-    Deletes COLLECTION if it exists, recreates it with cosine distance, embeds
-    every chunk ourselves (Chroma's built-in embedding function is disabled),
-    and stores ids, documents, metadatas (source, page), and embeddings.
+
+def build_index(chunks: list[dict], collection_name: str = config.collection_name()) -> int:
+    """Rebuild one Chroma collection from scratch with the given chunks.
+
+    Deletes the collection if it exists, recreates it with cosine distance, embeds
+    every chunk ourselves (Chroma's built-in embedding function is disabled), and stores
+    ids, documents, every metadata field of the chunk, and embeddings.
 
     Args:
-        chunks: Output of ingest.chunk_pages (dicts with id, text, source, page).
+        chunks: Dicts with id and text plus any metadata (ingest.chunk_v1 / chunk_naive).
+        collection_name: Target collection, e.g. config.collection_name("v1").
 
     Returns:
         Number of chunks indexed.
     """
     client = get_client()
-    if config.COLLECTION in [c.name for c in client.list_collections()]:
-        client.delete_collection(config.COLLECTION)
+    if collection_name in [c.name for c in client.list_collections()]:
+        client.delete_collection(collection_name)
     collection = client.create_collection(
-        name=config.COLLECTION,
+        name=collection_name,
         configuration={"hnsw": {"space": "cosine"}},
         embedding_function=None,
     )
@@ -65,18 +75,37 @@ def build_index(chunks: list[dict]) -> int:
         collection.add(
             ids=[c["id"] for c in part],
             documents=[c["text"] for c in part],
-            metadatas=[{"source": c["source"], "page": c["page"]} for c in part],
+            metadatas=[chunk_metadata(c) for c in part],
             embeddings=embeddings[i : i + batch],
         )
     return collection.count()
 
 
-if __name__ == "__main__":
-    from gbi_rag.ingest import chunk_pages, load_all
+def main(argv: list[str]) -> int:
+    import argparse
 
-    pages = load_all()
-    if not pages:
-        raise SystemExit(f"No PDF text found in {config.RAW_DIR}. Add the GBI PDFs there first.")
-    chunks = chunk_pages(pages)
-    n = build_index(chunks)
-    print(f"Indexed {n} chunks from {len(pages)} pages into '{config.COLLECTION}' at {config.CHROMA_DIR}")
+    from gbi_rag.ingest import build_chunks, load_corpus
+
+    parser = argparse.ArgumentParser(prog="python -m gbi_rag.index", description="Rebuild the Chroma index.")
+    parser.add_argument("--config", choices=[*config.PIPELINES, "all"], default="all",
+                        help="which pipeline's collection to rebuild (default: all)")
+    args = parser.parse_args(argv)
+    try:
+        docs = load_corpus()
+    except FileNotFoundError as e:
+        print(f"Error: {e}")
+        return 1
+    if not docs:
+        print(f"Error: no corpus docs found via {config.CATALOG_PATH}. Run discovery first.")
+        return 1
+    for pipeline in config.PIPELINES if args.config == "all" else [args.config]:
+        chunks = build_chunks(pipeline, docs)
+        n = build_index(chunks, config.collection_name(pipeline))
+        print(f"Indexed {n} chunks from {len(docs)} docs into '{config.collection_name(pipeline)}' at {config.CHROMA_DIR}")
+    return 0
+
+
+if __name__ == "__main__":
+    import sys
+
+    sys.exit(main(sys.argv[1:]))
