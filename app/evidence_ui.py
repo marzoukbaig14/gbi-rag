@@ -18,9 +18,9 @@ def badge(verdict: str) -> None:
     st.badge(verdict, icon=icon, color=color)
 
 
-def run_check(item: qn.Item, name: str, text: str) -> dict:
+def run_check(q: qn.Questionnaire, item: qn.Item, name: str, text: str) -> dict:
     with st.spinner(f"Pre-checking {name} against {item.number.replace('~', ' ')} (local model)..."):
-        return evidence.check(item, name, text)
+        return evidence.check(item, name, text, q.items.get(item.parent) if item.parent else None)
 
 
 def show_result(result: dict) -> None:
@@ -53,7 +53,7 @@ def render(q: qn.Questionnaire, item: qn.Item, p: ws.Project, persist) -> None:
                     if act.button("Check", key=f"ev-check-{p.slug}-{item.number}-{i}", width="stretch"):
                         path = doc_path(r["file"], r.get("sorted_path", ""))
                         if path:
-                            out = run_check(item, r["file"], doc_markdown(path))
+                            out = run_check(q, item, r["file"], doc_markdown(path))
                             results[i] = {**r, **out}
                             persist()
                             st.rerun()
@@ -73,6 +73,6 @@ def render(q: qn.Questionnaire, item: qn.Item, p: ws.Project, persist) -> None:
             except evidence.EvidenceError as e:
                 st.error(str(e))
                 return
-            results.append(run_check(item, upload.name, text))
+            results.append(run_check(q, item, upload.name, text))
             persist()
             st.rerun()

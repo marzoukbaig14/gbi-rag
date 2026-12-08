@@ -20,7 +20,8 @@ MAX_TURN_CHARS = 600
 
 DEICTIC_RE = re.compile(
     r"\b(this|that|these|those|it|its|they|them|their|the same|the question|the credit|the criterion|"
-    r"what about|how about|and for|also|another|other one|which one|there)\b", re.IGNORECASE)
+    r"what about|how about|and for|also|another|other one|which one|there|"
+    r"(?:have|has|had|with|without|need|needs|got) (?:one|any))\b", re.IGNORECASE)
 META_RE = re.compile(
     r"\b(list|show|give me)\b.{0,20}\b(all|every)\b.{0,20}\bquestions\b|\bhow many questions\b|"
     r"\ball (?:the )?questions\b|\b(?:total|overall|maximum|max) (?:number of )?points\b|"

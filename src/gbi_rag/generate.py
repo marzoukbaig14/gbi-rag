@@ -52,7 +52,9 @@ Rules:
 6. Mention a caveat only when a source you use has a CAVEAT line, and give that source's number.
 7. If sources give different figures for the same thing, give the newest by Date and mention the older one.
 8. If the question asks two things, answer both. If the sources answer only one part, answer it and say
-   which part to ask about separately."""
+   which part to ask about separately.
+9. A question about which documents to submit, or what proof is needed, is answered by the manual's
+   "Recommended Documents" list for that question."""
 
 # Invented examples (question 9.9.9.1 doesn't exist); never built from the test questions (ADR 0005).
 EXAMPLE_SOURCES = """Sources:

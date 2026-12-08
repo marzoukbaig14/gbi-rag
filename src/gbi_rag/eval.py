@@ -1,11 +1,13 @@
 """Evaluate a pipeline config on the GBI test questions, and report graded results.
 
 Usage:
-    uv run python -m gbi_rag.eval --config v1.1     # run one config -> data/eval/runs/v1.1-<timestamp>/
-    uv run python -m gbi_rag.eval --config naive    # also: v1.1-nostruct, v1.1+hybrid, v1.1+hybrid-nostruct
-    uv run python -m gbi_rag.eval report            # data/eval/results.md + chart from latest runs + grades.csv
+    uv run python -m gbi_rag.eval --config v2       # run one config (the default) -> data/eval/runs/v2-<timestamp>/
+    uv run python -m gbi_rag.eval --config naive    # also: v1.1, v1.1-nostruct, v1.1+hybrid, v1.1+hybrid-nostruct
+    uv run python -m gbi_rag.eval followups         # v2 follow-up conversations (see gbi_rag.eval_v2)
+    uv run python -m gbi_rag.eval evidence          # v2 evidence pre-check cases
+    uv run python -m gbi_rag.eval report            # data/eval/results.md + charts from latest runs + grades.csv
 
-Question content lives in data/eval/ (gitignored): gbi_questions.jsonl, grades.csv, runs/. See ADR 0004, 0005.
+Question content lives in data/eval/ (gitignored): gbi_questions.jsonl, grades.csv, runs/. See ADR 0004, 0005, 0006.
 """
 
 import argparse
@@ -39,16 +41,21 @@ VARIANTS = {
     "v1.1-nostruct": ("v1", {"HYBRID": False, "STRUCTURED": False}),
     "v1.1+hybrid": ("v1", {"HYBRID": True, "STRUCTURED": True}),
     "v1.1+hybrid-nostruct": ("v1", {"HYBRID": True, "STRUCTURED": False}),
+    # ADR 0006: the same settings as v1.1, run on the v2 code (two-part rule, pinned named question).
+    "v2": ("v1", {"HYBRID": False, "STRUCTURED": True}),
 }
 # Configs in the report, in order. "v1.0" is the ADR 0004 run (folder v1-<timestamp>), kept for comparison.
-REPORTED = ["naive", "v1.0", "v1.1+hybrid", "v1.1+hybrid-nostruct", "v1.1-nostruct", "v1.1"]
+REPORTED = ["naive", "v1.0", "v1.1+hybrid", "v1.1+hybrid-nostruct", "v1.1-nostruct", "v1.1", "v2"]
+CHARTED = ["naive", "v1.0", "v1.1", "v2"]  # the main line of configs; the table has all of them
+V2_CHART = config.EVAL_DIR / "v2-checks.png"
 RUN_PREFIX = {"v1.0": "v1"}
 GRADE_FIELDS = ["config", "id", "correctness", "citation_ok", "caveat_ok", "abstain_ok", "reason"]
 
 
 def load_questions(path: Path = QUESTIONS) -> list[dict]:
     if not path.exists():
-        raise FileNotFoundError(f"{path} not found. Create it from data/reference/ (see docs/setup.md).")
+        raise FileNotFoundError(f"{path} not found. Copy it from the team's shared copy into data/eval/ "
+                                "(README, Quickstart step 7; format in docs/setup.md#evaluation).")
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
@@ -271,7 +278,45 @@ def write_chart(summaries: dict[str, dict], path: Path) -> None:
     ax.set_title("gbi-rag configs on 16 GBI test questions + 4 out-of-scope (%)", fontsize=12, loc="left",
                  color="#1f2933", pad=22)
     fig.text(0.01, 0.01, f"Same corpus, embeddings ({config.EMBED_MODEL}) and LLM ({config.LLM_MODEL}). "
-             "Graded by an LLM judge. v1.0 = ADR 0004 run; v1.1 = ADR 0005.", fontsize=8, color="#52606d")
+             "Graded by an LLM judge. v1.0 = ADR 0004 run; v1.1 = ADR 0005; v2 = ADR 0006.", fontsize=8, color="#52606d")
+    fig.tight_layout(rect=(0, 0.03, 1, 1))
+    fig.savefig(path)
+    plt.close(fig)
+
+
+def write_v2_chart(numbers: dict, path: Path) -> None:
+    """One bar per v2 check (0-100%), single series, direct labels."""
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    bars = []
+    if "followups" in numbers:
+        f = numbers["followups"]
+        n = f["followup_turns"]
+        bars += [(f"Follow-up context\nresolved ({n} turns)", f["resolved"]),
+                 (f"Follow-up answer\nfully right ({f['graded']})", f["right"]),
+                 (f"Follow-up citation\nsupports answer", f["citation_ok"])]
+    if "evidence" in numbers:
+        e = numbers["evidence"]
+        bars += [(f"Evidence verdict\nright ({e['cases']} cases)", e["passed"])]
+    fig, ax = plt.subplots(figsize=(9, 4.6), dpi=200)
+    vals = [100 * (v or 0) for _, v in bars]
+    drawn = ax.bar(range(len(bars)), vals, 0.55, color=COLORS[0], edgecolor="white", linewidth=2)
+    for b, v in zip(drawn, vals):
+        ax.text(b.get_x() + b.get_width() / 2, v + 1.5, f"{v:.0f}%", ha="center", va="bottom", fontsize=9,
+                color="#1f2933")
+    ax.set_xticks(range(len(bars)), [label for label, _ in bars], fontsize=9.5)
+    ax.set_ylim(0, 115)
+    ax.set_yticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"], fontsize=9)
+    ax.spines[["top", "right"]].set_visible(False)
+    ax.grid(axis="y", color="#ececec", linewidth=0.8)
+    ax.set_axisbelow(True)
+    ax.set_title("v2 checks: follow-up conversations and evidence pre-check", fontsize=12, loc="left",
+                 color="#1f2933", pad=12)
+    fig.text(0.01, 0.01, f"Local {config.LLM_MODEL}, temperature 0. Our own conversations and Wake Tech "
+             "documents, not the GBI test set. Graded by an LLM judge.", fontsize=8, color="#52606d")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(path)
     plt.close(fig)
@@ -317,6 +362,7 @@ def report(configs: list[str] = REPORTED) -> Path:
         "| v1.1-nostruct | ADR 0005 default retrieval with plain-text answers instead of JSON |",
         "| v1.1 | ADR 0005 default: text fixes, group totals, embeddings + boosts, per-doc cap, path filter, "
         "JSON answers validated in code, temperature 0 |",
+        "| v2 | ADR 0006: v1.1 settings on the v2 code (two-part questions rule, named question always kept) |",
         "", f"![configs]({CHART.name})", "", "## Headline", "", header, "|---" * (len(configs) + 1) + "|",
     ]
     for title, key, fmt in ROWS:
@@ -357,24 +403,35 @@ def report(configs: list[str] = REPORTED) -> Path:
                   "these only.", ""]
         lines += [f"- {d['id']}: {d['question']}" for d in load_questions(DEV_QUESTIONS)]
         lines.append("")
+    from gbi_rag.eval_v2 import report_lines
+
+    v2_lines, v2_numbers = report_lines(grades)
+    if v2_lines:
+        lines += v2_lines[:1] + ([f"![v2 checks]({V2_CHART.name})", ""] if v2_numbers else []) + v2_lines[1:]
     if ANALYSIS.exists():
         lines += [ANALYSIS.read_text().strip(), ""]
     RESULTS.write_text("\n".join(lines))
-    write_chart(summaries, CHART)
+    write_chart({n: summaries[n] for n in CHARTED if n in summaries}, CHART)
+    if v2_numbers:
+        write_v2_chart(v2_numbers, V2_CHART)
     print(f"Wrote {RESULTS} and {CHART}")
     return RESULTS
 
 
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m gbi_rag.eval", description=__doc__.splitlines()[0])
-    parser.add_argument("command", nargs="?", choices=["run", "report"], default="run")
-    parser.add_argument("--config", choices=list(VARIANTS), default="v1.1")
+    parser.add_argument("command", nargs="?", choices=["run", "report", "followups", "evidence"], default="run")
+    parser.add_argument("--config", choices=list(VARIANTS), default="v2")
     parser.add_argument("--k", type=int, default=config.TOP_K)
     parser.add_argument("--dev", action="store_true", help="run the dev questions (tuning only) instead of the test set")
     args = parser.parse_args(argv)
     try:
         if args.command == "report":
             report()
+        elif args.command in ("followups", "evidence"):
+            from gbi_rag import eval_v2
+
+            (eval_v2.run_followups if args.command == "followups" else eval_v2.run_evidence)()
         else:
             run(args.config, args.k, DEV_QUESTIONS if args.dev else QUESTIONS)
     except (FileNotFoundError, IndexNotReadyError, LLMNotReadyError) as e:

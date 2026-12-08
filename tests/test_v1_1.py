@@ -204,3 +204,13 @@ def test_linked_project_docs_and_examples(tmp_path, monkeypatch):
     present.catalog_paths.cache_clear()
     assert [d for d, _ in ex["available"]] == ["9.1.1.2_Site_Other.md"]
     assert ex["missing"] == ["9.1.1.3 Scan.pdf", "9.1.1.1_Site_Widget-Log.md"]
+
+
+def test_sub_question_pins_its_parent_chunk():
+    from gbi_rag.retrieve import pins, question_ancestors
+
+    assert question_ancestors("9.1.1.1.2") == ["9.1.1.1"]
+    assert question_ancestors("9.1.1.1") == []
+    assert pins(["9.1.1.1.2"], {"9.1.1.1", "9.1.1"}) == {"9.1.1.1.2", "9.1.1.1"}  # no own chunk: parent kept
+    assert pins(["9.1.1.1.2"], {"9.1.1.1.2", "9.1.1.1"}) == {"9.1.1.1.2"}  # own chunk: only it
+    assert pins(["9.1.1"], {"9.1.1.1"}) == {"9.1.1"}

@@ -75,7 +75,7 @@ def test_validate_turns_unsupported_quotes_into_unclear():
 def test_verdicts():
     assert evidence.verdict(True, ["found", "found"]) == evidence.COMPLETE
     assert evidence.verdict(True, ["found", "missing"]) == evidence.GAPS
-    assert evidence.verdict(True, ["missing", "unclear"]) == evidence.MISMATCH  # nothing evidenced
+    assert evidence.verdict(True, ["missing", "unclear"]) == evidence.GAPS  # on topic, nothing shown yet
     assert evidence.verdict(False, ["found", "found"]) == evidence.MISMATCH  # model: different topic
 
 
@@ -96,3 +96,15 @@ def test_check_retries_json_once(monkeypatch):
     assert calls[0] is None and calls[1][0]["content"] == "{broken"
     monkeypatch.setattr(generate, "_chat", lambda *a, **k: ("{broken", {}))
     assert evidence.check(ITEM, "log.txt", UPLOAD)["verdict"] == evidence.FAILED
+
+
+def test_sub_question_uses_parent_context():
+    from gbi_rag import questionnaire as qn
+
+    parent = qn.Item("9.1.1.2", 3, "9.1.1", "Site", "Are widget coatings low-emitting?",
+                     recommended=["Widget coating log"])
+    child = qn.Item("9.1.1.2.1", 4, "9.1.1", "Site", "70% by volume comply", parent="9.1.1.2")
+    reqs = evidence.requirements(child, parent)
+    assert reqs[0] == "Recommended document: Widget coating log"
+    prompt = evidence.build_prompt(child, reqs, [("part 1", "text")], "log.txt", parent)
+    assert "Part of question 9.1.1.2: Are widget coatings low-emitting?" in prompt

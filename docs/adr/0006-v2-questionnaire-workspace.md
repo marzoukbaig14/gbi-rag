@@ -98,14 +98,15 @@ The score is labeled **"Estimate, not an official rating."** An assessor's revie
   - A rewrite shorter than 3 characters, or longer than 4 times the message (at least 250 characters allowed), is discarded, and the original is used.
   - Debug shows the rewritten query.
 - **Questions about the questionnaire itself** ("list all questions", "how many points in total") are answered in code from the questionnaire model, with a pointer to the workspace. Retrieval can't enumerate.
-- **Two-part questions:** a new prompt rule says to answer both parts, or answer one and say what to ask next. This is a prompt change, so the main eval is re-run.
+- **Two-part questions:** a new prompt rule says to answer both parts, or answer one and say what to ask next. A second rule says the manual's Recommended Documents list answers questions about proof or documents to submit. These are prompt changes, so the main eval is re-run.
+- **Named sub-questions:** a question named in the message is always kept in the top 5 (v1.1). A sub-question written inside its parent's chunk has no chunk of its own, so its nearest parent question's chunk is kept instead.
 
 ### Evidence pre-check (`gbi_rag/evidence.py`)
 
 - **Upload:** PDF, docx, md or txt, up to 10 MB.
   - Text is extracted in memory with the existing pypdf and python-docx dependencies.
   - It is never written to disk and never indexed. The project JSON stores only the result and the file name.
-- **Requirements:** the question's recommended documents, one requirement each, plus the question itself. The assessment guidance is passed as context.
+- **Requirements:** the question's recommended documents, one requirement each, plus the question itself. A sub-question with no list of its own uses its parent question's. The assessment guidance, and for a sub-question the parent question's text, are passed as context.
 - **Long uploads** are cut into ~1,500-character pieces. The pieces most similar to the question, its guidance and its requirements (same embedder as the index) are kept until the prompt fits `num_ctx`.
 - **Local Qwen with a JSON schema:**
   - per requirement: status (found / missing / unclear), a short quote, and where it was found
@@ -113,9 +114,9 @@ The score is labeled **"Estimate, not an official rating."** An assessor's revie
 - **Validated in code:**
   - A quote must appear in the upload, after whitespace, case and punctuation normalization. Otherwise its requirement becomes "unclear" and the failure is recorded.
   - The verdict is computed in code, not taken from the model:
-    - "doesn't match this question" if the model says so, or nothing is found
+    - "doesn't match this question" if the model says the document is about something else
     - "looks complete" if every requirement is found
-    - "has gaps" otherwise
+    - "has gaps" otherwise, including an on-topic document where nothing is found yet
 - **Display:** a status badge on the question and counts in the area progress. Every result carries the note "Pre-check only. Not an official Green Globes assessment."
 
 ### Wake Tech demo project (`gbi_rag/demo.py`)
@@ -158,4 +159,19 @@ Only answers a Wake Tech document states outright are pre-filled. The values and
 
 ## Results
 
-(Filled in after the P7 eval.)
+Full tables in `data/eval/results.md` (NDA, not committed). Grades are by an LLM judge with the ADR 0004 rubric.
+
+| Check | Result |
+|---|---|
+| Main eval, `v2` vs `v1.1` (16 GBI questions + 4 out-of-scope) | No regression: same graded outcome on every question. Fully right 81%, right or partly right 100%, citations 100%, caveats 2 of 3, out-of-scope declined 3 of 4, hit@5 100%. Median latency 3.0 s (v1.1: 2.7 s). |
+| Follow-ups (5 conversations of ours, 9 follow-up turns) | Context resolved 9 of 9; fully right 5 of 9; right or partly right 7 of 9; citations support 7 of 8 answered. |
+| Evidence pre-check (10 cases: 5 matched, 5 mismatched) | Verdict right 10 of 10. No quote failed validation. |
+| Scoring and visibility | Unit tests on an invented credit group (`tests/test_questionnaire.py`); 152 tests pass. |
+
+**Found on these sets and fixed (disclosed):** the first follow-up run resolved 8 of 9 and got 4 of 9 fully right. The fixes were "have one" as a pointing-back phrase, the parent-chunk pin for sub-questions, and the Recommended Documents rule. The first evidence run got 9 of 10: a sub-question whose text doesn't name its topic was called a mismatch. The parent context and the "on topic, nothing found = has gaps" rule fixed it. The after-fix numbers above are therefore not held-out results. The main eval was re-run after the prompt rule.
+
+**Known gaps:**
+- A question about a Wake Tech document that is excluded from the index (the business continuity plan, ADR 0004) gets "no project evidence".
+- A points question about a sub-question can come back with the parent question's total. The workspace shows the right points, because they come from the parsed options.
+- The pre-check judges topic and recommended documents. It doesn't count items or check thresholds inside a log.
+

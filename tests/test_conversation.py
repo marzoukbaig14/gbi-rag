@@ -97,3 +97,9 @@ def test_points_back_and_focus_note(monkeypatch):
     out = generate.ask("What proof does this question need?", pipeline="v1", focus="9.1.1.1", about="9.1.1.1.2")
     assert seen["search"] == "What proof does this question need? (question 9.1.1.1.2: Are widgets installed?)"
     assert out["search_query"] == seen["search"] and out["status"] == "not_found"  # no chunks retrieved
+
+
+def test_needs_rewrite_have_one():
+    hist = [{"role": "user", "content": "What does 9.1.1.1 ask?"}, {"role": "assistant", "content": "Widget reports."}]
+    assert conversation.needs_rewrite("How many products have one?", hist)
+    assert not conversation.needs_rewrite("Is one widget enough for Green Globes?", hist)

@@ -30,7 +30,7 @@ gbi-rag is a hand-rolled RAG assistant that answers questions about GBI's Green 
 - `src/gbi_rag/conversation.py`: follow-up query rewriting and whole-questionnaire questions
 - `src/gbi_rag/evidence.py`: evidence pre-check of an upload against one question (in memory, quotes validated in code)
 - `src/gbi_rag/demo.py`: the Wake Tech demo project, built at runtime from `data/reference/demo_prefill.json`
-- `src/gbi_rag/eval.py`: eval harness and naive-vs-v1 report
+- `src/gbi_rag/eval.py`: eval harness and config report; `src/gbi_rag/eval_v2.py`: follow-up and evidence evals (ADR 0006)
 - `src/gbi_rag/config.py`: settings (paths, model names, env vars)
 - `src/gbi_rag/discovery/`: unzip, inventory, dedupe, tag (local Qwen), and sort new doc batches (ADR 0003)
 - `app/streamlit_app.py`: Streamlit entry with two pages: `app/workspace_page.py` (default) and `app/ask_page.py`; shared pieces in `app/ui.py`, `app/evidence_ui.py`
@@ -55,7 +55,7 @@ uv run python -m gbi_rag.discovery   # catalog and sort zips in data/incoming/ (
 uv run python -m gbi_rag.ingest   # preview chunking
 uv run python -m gbi_rag.index    # rebuild the index (--config naive|v1|all)
 uv run python -m gbi_rag.generate "question"   # CLI answer + sources
-uv run python -m gbi_rag.eval --config v1.1   # eval run -> data/eval/runs/; `eval report` -> results.md
+uv run python -m gbi_rag.eval   # eval run (default config v2) -> data/eval/runs/; also `followups`, `evidence`; `eval report` -> results.md
 uv run python -m gbi_rag.questionnaire   # parse report: parsed vs header points per credit group
 uv run python -m gbi_rag.textfix   # report text-layer fixes and remaining suspicious patterns
 uv run pytest

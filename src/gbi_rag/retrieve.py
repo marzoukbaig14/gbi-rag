@@ -170,6 +170,23 @@ def rrf(ranks: list[int | None], k: int) -> float:
     return sum(1 / (k + r) for r in ranks if r) / (len(ranks) / (k + 1))
 
 
+def question_ancestors(number: str) -> list[str]:
+    """Parent questions of a sub-question, nearest first, down to question level: 1.2.1.1.2 -> [1.2.1.1]."""
+    parts = number.split(".")
+    return [".".join(parts[:i]) for i in range(len(parts) - 1, 3, -1)]
+
+
+def pins(numbers: list[str], chunk_questions: set) -> set[str]:
+    """Questions whose chunks are always kept: each named one, or (when a sub-question has no chunk of
+    its own, because it is written inside its parent's) its nearest parent question that has one."""
+    out = set()
+    for n in numbers:
+        out.add(n)
+        if n not in chunk_questions:
+            out.update(next(([p] for p in question_ancestors(n) if p in chunk_questions), []))
+    return out
+
+
 def cap_per_doc(chunks: list[dict], k: int, max_per_doc: int, pinned: set[str] = frozenset()) -> list[dict]:
     """Best-first top k with at most max_per_doc per doc_file; relaxed if too few docs to fill k.
 
@@ -243,7 +260,9 @@ def retrieve(question: str, k: int = config.TOP_K, pipeline: str = config.PIPELI
             candidates[cid] = {**meta, "id": cid, "text": doc, "cosine": cos, "dense_rank": None}
 
     numbers = named_criteria(question)
-    wanted = list(dict.fromkeys([*numbers, *map(group_of, numbers), *([focus, group_of(focus)] if focus else [])]))
+    parents = [p for n in numbers for p in question_ancestors(n)]
+    wanted = list(dict.fromkeys([*numbers, *parents, *map(group_of, numbers),
+                                 *([focus, group_of(focus)] if focus else [])]))
     if wanted:
         where = {"$or": [{"question": {"$in": wanted}}, {"criterion": {"$in": wanted}}]}
         got = collection.get(where=where, include=["documents", "metadatas", "embeddings"])
@@ -290,7 +309,7 @@ def retrieve(question: str, k: int = config.TOP_K, pipeline: str = config.PIPELI
     if path_target:
         same_path = [c for c in ranked if not other_path(c, path_target)]
         ranked = same_path or ranked
-    pinned = {*numbers, *([focus] if focus else [])}
+    pinned = pins([*numbers, *([focus] if focus else [])], {c.get("question") for c in ranked})
     return cap_per_doc(ranked, k, config.MAX_PER_DOC, pinned)
 
 

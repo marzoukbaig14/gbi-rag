@@ -432,13 +432,14 @@ Verify: it ends with `Done. N files, M after removing duplicates.` and lists the
 
 ## Evaluation
 
-This measures the configs on GBI's 16 test questions plus 4 out-of-scope questions of ours: `naive` (the v0 baseline), `v1.1` (the default: embeddings with boosts, JSON answers), `v1.1-nostruct` (plain-text answers instead of JSON), `v1.1+hybrid` (adds BM25 keyword search) and `v1.1+hybrid-nostruct` (both). Each config sets its own `HYBRID` and `STRUCTURED`, whatever `.env` says. The report also includes the earlier `v1` run as `v1.0`. Design: [ADR 0004](adr/0004-v1-ingest-and-eval.md), [ADR 0005](adr/0005-v1-1-polish.md). Everything it reads and writes is under `data/eval/` (gitignored: the questions and answers quote NDA documents).
+This measures the configs on GBI's 16 test questions plus 4 out-of-scope questions of ours: `naive` (the v0 baseline), `v2` (the default: the v1.1 settings on the current code), `v1.1` (embeddings with boosts, JSON answers, as of ADR 0005), `v1.1-nostruct` (plain-text answers instead of JSON), `v1.1+hybrid` (adds BM25 keyword search) and `v1.1+hybrid-nostruct` (both). Each config sets its own `HYBRID` and `STRUCTURED`, whatever `.env` says. The report also includes the earlier `v1` run as `v1.0`. Design: [ADR 0004](adr/0004-v1-ingest-and-eval.md), [ADR 0005](adr/0005-v1-1-polish.md), [ADR 0006](adr/0006-v2-questionnaire-workspace.md). Everything it reads and writes is under `data/eval/` (gitignored: the questions and answers quote NDA documents).
 
 **1. The questions file.** `data/eval/gbi_questions.jsonl` has one JSON object per line: `id`, `source` (`gbi` or `ours`), `question`, `expected_answer`, `expected_docs` and `required_docs` (doc file names from `data/catalog.csv`), `caveat` (`expiry`, `dates`, `conflict` or empty) and `answerable`. It is shared outside git with the documents; it was written from `data/reference/GBI_RAG_Test_Questions.pdf`.
 
 **2. Run the configs.** Needs Ollama and both collections built. Each run takes one to two minutes:
 
 ```bash
+uv run python -m gbi_rag.eval --config v2
 uv run python -m gbi_rag.eval --config naive
 uv run python -m gbi_rag.eval --config v1.1
 uv run python -m gbi_rag.eval --config v1.1-nostruct
@@ -448,9 +449,18 @@ uv run python -m gbi_rag.eval --config v1.1+hybrid-nostruct
 
 To tune prompts or thresholds, use the dev questions, never the test set: `uv run python -m gbi_rag.eval --config v1.1 --dev` runs `data/eval/dev_questions.jsonl` (lines with `id` and `question`) into `runs/v1.1-dev-<timestamp>/`.
 
+**v2 checks** ([ADR 0006](adr/0006-v2-questionnaire-workspace.md)). Two more evals, on files of ours in `data/eval/` (not the GBI test set):
+
+```bash
+uv run python -m gbi_rag.eval followups   # follow-up conversations, from followups.jsonl
+uv run python -m gbi_rag.eval evidence    # evidence pre-check cases, from evidence_cases.jsonl
+```
+
+`followups.jsonl` has one conversation per line (`id`, `turns` with `question` and `target`, the criterion the turn is about). Each follow-up is asked with the earlier turns as history, and its context counts as resolved when the target is in the search query or the retrieved chunks. Grade its answers like the main eval, with config `followups` and ids like `F1.2`. `evidence_cases.jsonl` has `id`, `question`, `doc` (a Wake Tech file in `data/sorted/`, read like an upload) and `expected` (`match` or `mismatch`); a case passes when the verdict is right, and no grading is needed. The scoring math is covered by `uv run pytest` (invented project). Format details: the docstring of `src/gbi_rag/eval_v2.py`.
+
 Each run writes `data/eval/runs/<config>-<timestamp>/` with `results.jsonl` (per question: retrieved chunks, answer, status, mode, citations, caveats, words, latency, prompt tokens), `metrics.json` (hit@5, latency median and p90, max prompt tokens, answer words) and `answers.md` (a readable dump for grading).
 
-**3. Grade the answers.** The grader (an LLM judge, or a teammate) reads every answer in each config's `answers.md` against the expected answer and the retrieved chunks, and write `data/eval/grades.csv` with the header `config,id,correctness,citation_ok,caveat_ok,abstain_ok,reason`: correctness `0`/`1`/`2` for the GBI questions, `citation_ok` yes/no, `caveat_ok` for Q10–Q12 (yes if the answer or the app's warnings flag it), `abstain_ok` for the out-of-scope questions, and a one-line reason. Leave a cell empty when it doesn't apply. Optional: notes in `data/eval/analysis.md` are appended to the report.
+**3. Grade the answers.** The grader (an LLM judge, or a teammate) reads every answer in each config's `answers.md` against the expected answer and the retrieved chunks, and writes `data/eval/grades.csv` with the header `config,id,correctness,citation_ok,caveat_ok,abstain_ok,reason`: correctness `0`/`1`/`2` for the GBI questions, `citation_ok` yes/no, `caveat_ok` for Q10–Q12 (yes if the answer or the app's warnings flag it), `abstain_ok` for the out-of-scope questions, and a one-line reason. Leave a cell empty when it doesn't apply. Optional: notes in `data/eval/analysis.md` are appended to the report.
 
 **4. Make the report.**
 
@@ -458,7 +468,7 @@ Each run writes `data/eval/runs/<config>-<timestamp>/` with `results.jsonl` (per
 uv run python -m gbi_rag.eval report
 ```
 
-It writes `data/eval/results.md` (headline table, per-question results, failures, dev questions) and `data/eval/eval-configs.png` (bar chart for slides) from the latest run of each config and `grades.csv`. Needs the dev dependency `matplotlib`, which `uv sync` installs.
+It writes `data/eval/results.md` (headline table, per-question results, failures, dev questions, and the v2 follow-up and evidence sections), `data/eval/eval-configs.png` (bar chart for slides: naive, v1.0, v1.1, v2) and `data/eval/v2-checks.png` from the latest run of each config and `grades.csv`. Needs the dev dependency `matplotlib`, which `uv sync` installs.
 
 ---
 

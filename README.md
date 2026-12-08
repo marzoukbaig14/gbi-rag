@@ -55,7 +55,7 @@ The Workspace opens first. Click **Load Wake Tech demo project** in the sidebar 
 **7. Run the eval** (needs `data/eval/gbi_questions.jsonl` from the shared copy; 1 to 2 minutes):
 
 ```bash
-uv run python -m gbi_rag.eval --config v1.1
+uv run python -m gbi_rag.eval
 ```
 
 Answers go to `data/eval/runs/`. Grades aren't in git either: teammates share `grades.csv` directly. Put it in `data/eval/` and run `uv run python -m gbi_rag.eval report` for `results.md` and the chart.
@@ -79,7 +79,8 @@ src/gbi_rag/conversation.py   follow-up query rewriting and questions about the 
 src/gbi_rag/evidence.py    evidence pre-check: read an upload in memory, compare it with a question, validate quotes
 src/gbi_rag/demo.py        the Wake Tech demo project, built at runtime from data/reference/demo_prefill.json
 src/gbi_rag/generate.py    grounded prompt, context budget, Ollama call (JSON or text), answer validation, ask(), CLI
-src/gbi_rag/eval.py        run the GBI test questions, score, and report naive vs v1
+src/gbi_rag/eval.py        run the GBI test questions, score, and report the configs
+src/gbi_rag/eval_v2.py     v2 evals: follow-up conversations and evidence pre-check cases
 src/gbi_rag/discovery/     unzip, inventory, dedupe, tag (local Qwen), and sort a new batch of GBI docs
 app/streamlit_app.py       Streamlit app entry: Workspace (default) and Ask pages
 app/workspace_page.py      mock NC 2021 questionnaire: project setup, answers, live score estimate, assistant panel
@@ -126,7 +127,9 @@ Two configs run over the same corpus, embeddings and LLM ([ADR 0004](docs/adr/00
 
 ```bash
 uv run python -m gbi_rag.eval --config naive
-uv run python -m gbi_rag.eval --config v1.1      # also v1.1-nostruct, v1.1+hybrid, v1.1+hybrid-nostruct
+uv run python -m gbi_rag.eval --config v2        # the default; also v1.1, v1.1-nostruct, v1.1+hybrid, v1.1+hybrid-nostruct
+uv run python -m gbi_rag.eval followups          # v2: follow-up conversations
+uv run python -m gbi_rag.eval evidence           # v2: evidence pre-check cases
 uv run python -m gbi_rag.eval report             # after grading into data/eval/grades.csv
 ```
 

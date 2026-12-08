@@ -121,8 +121,10 @@ def _split(text: str, size: int) -> list[str]:
     return parts
 
 
-def requirements(item: qn.Item) -> list[str]:
-    reqs = [f"Recommended document: {d}" for d in item.recommended]
+def requirements(item: qn.Item, parent: qn.Item | None = None) -> list[str]:
+    """The recommended documents (the parent question's, if a sub-question lists none) plus the question."""
+    docs = item.recommended or (parent.recommended if parent else [])
+    reqs = [f"Recommended document: {d}" for d in docs]
     return [*reqs, f"Shows the answer to the question: {item.text}"]
 
 
@@ -160,8 +162,9 @@ def quote_in(quote: str, text: str) -> bool:
 
 
 def verdict(about: bool, statuses: list[str]) -> str:
-    """Computed in code: not about the question, or nothing found -> mismatch; all found -> complete."""
-    if not about or "found" not in statuses:
+    """Computed in code: not about the question -> mismatch; all found -> complete; otherwise gaps
+    (an on-topic document that shows nothing yet still has gaps, it isn't a mismatch)."""
+    if not about:
         return MISMATCH
     return COMPLETE if all(s == "found" for s in statuses) else GAPS
 
@@ -197,21 +200,25 @@ def validate(reply: dict, reqs: list[str], text: str) -> dict:
 # --- the check ---
 
 
-def build_prompt(item: qn.Item, reqs: list[str], excerpts: list[tuple[str, str]], file_name: str) -> str:
+def build_prompt(item: qn.Item, reqs: list[str], excerpts: list[tuple[str, str]], file_name: str,
+                 parent: qn.Item | None = None) -> str:
     guidance = f"\nAssessment guidance: {item.guidance[:800]}" if item.guidance else ""
+    if parent:  # a sub-question's own text can be as short as "Floors/floor coverings"
+        guidance = f"\nPart of question {parent.number.replace('~', ' ')}: {parent.text}" + guidance
     numbered = "\n".join(f"{i}. {r}" for i, r in enumerate(reqs, 1))
     body = "\n\n".join(f"[{label}]\n{text}" for label, text in excerpts)
     return (f"Question {item.number.replace('~', ' ')}: {item.text}{guidance}\n\nRequirements:\n{numbered}\n\n"
             f"Uploaded document: {file_name}\nExcerpts:\n{body}")
 
 
-def check(item: qn.Item, file_name: str, text: str) -> dict:
-    """Pre-check one upload against one question. Returns the validated result (see validate)."""
+def check(item: qn.Item, file_name: str, text: str, parent: qn.Item | None = None) -> dict:
+    """Pre-check one upload against one question (and its parent question, for a sub-question).
+    Returns the validated result (see validate)."""
     from gbi_rag.generate import _chat
 
-    reqs = requirements(item)
+    reqs = requirements(item, parent)
     excerpts = select(pieces(text), item)
-    user = build_prompt(item, reqs, excerpts, file_name)
+    user = build_prompt(item, reqs, excerpts, file_name, parent)
     reply, raw = None, ""
     for attempt in range(2):
         followup = [{"role": "assistant", "content": raw},
