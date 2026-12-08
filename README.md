@@ -27,16 +27,17 @@ cd gbi-rag
 uv sync
 ```
 
-**4. Put the zips in `data/incoming/`.** The GBI documents are under NDA and are not in git: the zips come from the team's shared copy. If the shared copy also has `reference/`, `eval/` or `corrections.csv`, copy those into `data/` too (the demo pre-fill, the eval questions and tag fixes live there).
+**4. Put the zips in `data/incoming/`.** The GBI documents are under NDA and are not in git: the zips come from the team's shared copy. Copy its `corrections.csv`, `reference/` and `eval/` into `data/` too. `corrections.csv` holds the tag fixes: without it, a few files are sorted into the wrong folder and one gets indexed by mistake. `reference/` has the demo pre-fill, and `eval/` has the eval questions.
 
 ```bash
 mkdir -p data/incoming
 cp /path/to/shared-copy/*.zip data/incoming/
+cp -R /path/to/shared-copy/corrections.csv /path/to/shared-copy/reference /path/to/shared-copy/eval data/
 ```
 
 `data/` is gitignored and is never committed: check that `git status --short` shows nothing under `data/`.
 
-**5. Run discovery, then build the index.** Discovery unzips, catalogs, tags (local Qwen) and sorts the documents; the first run takes several minutes. The index build takes about a minute.
+**5. Run discovery, then build the index.** Discovery unzips, catalogs, tags (local Qwen) and sorts the documents; the first run takes about 4 minutes on an M-series Mac. The index build takes under a minute.
 
 ```bash
 uv run python -m gbi_rag.discovery

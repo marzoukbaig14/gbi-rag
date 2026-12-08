@@ -128,7 +128,7 @@ step "Running the unit tests"
 uv run pytest -q >/dev/null 2>&1 && ok "Tests pass" || fail "Some tests fail: run  uv run pytest  to see which."
 
 if [ -f data/eval/gbi_questions.jsonl ]; then
-  EVAL_LINE="  Run the eval:      uv run python -m gbi_rag.eval --config v1.1   (1 to 2 minutes)"
+  EVAL_LINE="  Run the eval:      uv run python -m gbi_rag.eval   (1 to 2 minutes)"
 else
   EVAL_LINE="  Run the eval:      first copy gbi_questions.jsonl from the team's shared copy into data/eval/"
 fi

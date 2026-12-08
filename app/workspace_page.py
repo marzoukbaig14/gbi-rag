@@ -110,6 +110,9 @@ def demo_button() -> None:
         return
     if not demo.available():
         return
+    if not demo.PREFILL.exists():
+        st.sidebar.caption("No `data/reference/demo_prefill.json` (from the team's shared copy): the demo project "
+                           "gets its evidence but no pre-filled answers.")
     if st.sidebar.button("Load Wake Tech demo project", width="stretch", type="primary"):
         with st.spinner("Building the demo project from the Wake Tech documents..."):
             st.session_state.project = demo.build_project(questionnaire())
