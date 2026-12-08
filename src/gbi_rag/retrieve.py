@@ -173,22 +173,26 @@ def rrf(ranks: list[int | None], k: int) -> float:
 def cap_per_doc(chunks: list[dict], k: int, max_per_doc: int, pinned: set[str] = frozenset()) -> list[dict]:
     """Best-first top k with at most max_per_doc per doc_file; relaxed if too few docs to fill k.
 
-    Chunks whose question number is in `pinned` (the question the user named or picked) are never
-    capped out and don't count toward their doc's limit: the cap is there to stop generic chunks of
-    one doc crowding out others, not to drop the chunk that is exactly what was asked for.
+    Chunks whose question number is in `pinned` (the question the user named or picked) are always
+    in the top k and don't count toward their doc's limit (ADR 0005, 0006): the cap stops generic
+    chunks of one doc crowding out others, and a named question's own chunk must never be dropped,
+    even when its intro and guidance chunks score higher on similarity. The result keeps score order.
     """
-    out, per_doc, rest = [], Counter(), []
+    keep = [c for c in chunks if c.get("question") and c["question"] in pinned][:k]
+    out, per_doc, rest = list(keep), Counter(), []
     for c in chunks:
-        if c.get("question") and c["question"] in pinned:
-            out.append(c)
-        elif per_doc[c.get("doc_file")] < max_per_doc:
+        if len(out) >= k:
+            break
+        if any(c is x for x in keep):
+            continue
+        if per_doc[c.get("doc_file")] < max_per_doc:
             out.append(c)
             per_doc[c.get("doc_file")] += 1
         else:
             rest.append(c)
-        if len(out) == k:
-            return out
-    return out + rest[: k - len(out)]
+    out += rest[: k - len(out)]
+    order = {id(c): i for i, c in enumerate(chunks)}
+    return sorted(out, key=lambda c: order[id(c)])
 
 
 def _ready(pipeline: str) -> Collection:

@@ -106,6 +106,8 @@ Each chunk's id, text, metadata and vector go into a **Chroma** collection (`gbi
 
 Command: `uv run python -m gbi_rag.generate "question"` or the Streamlit app.
 
+**Follow-ups first (`conversation.py`, [ADR 0006](adr/0006-v2-questionnaire-workspace.md)):** retrieval only sees one message, so "what documents does this question need?" would search for "this question". When there is history and the message points back ("this", "it", "what about") without naming a number of its own, local Qwen rewrites it into a standalone search query from the last 3 turns, for example "What documents are needed for question 6.1.4.1?". The rewrite is used only to retrieve; the model answers the user's own words with the earlier turns in front of them (system, history, question, in that order). A rewrite that is empty or runs away in length is thrown away and the original message is searched. Questions about the whole questionnaire ("list all questions", "how many points in total") skip retrieval: they are answered in code from the parsed questionnaire, because top-5 search can't enumerate 212 questions.
+
 ### 5. Embed the question → `retrieve.embed_query`
 
 The question is embedded with the same model, but first prefixed with `Represent this sentence for searching relevant passages: `.
@@ -124,7 +126,7 @@ The question is embedded with the same model, but first prefixed with `Represent
 
 | Boost | When |
 |---|---|
-| +0.15 | chunk is the question or criterion the question names |
+| +0.15 | chunk is the question or criterion the question names (and that question's own chunk is always kept in the top 5) |
 | +0.08 | same credit group, or a parent/sub-criterion |
 | +0.03 | question names the chunk's assessment area, or a routing term from the data guide (EPD/HPD/waste → Materials; VOC/ventilation/lighting → Indoor Environment) |
 | +0.25 | chunk is the question picked in the UI |
@@ -183,12 +185,13 @@ The token budget is as before: `num_ctx=8192` on every call, and `fit_to_context
 
 ### 9. Show it → `app/streamlit_app.py`, `present.py`
 
-- **Free chat is the default**, labeled "Ask anything about Green Globes NC 2021". A mode line at the top says free chat or which question is focused. Five example questions (ours, not from the test set) are clickable on the start screen.
+- **Two pages** (`st.navigation`): Workspace, the questionnaire (below), and Ask, the chat.
+- **Free chat is the default** on Ask, labeled "Ask anything about Green Globes NC 2021". A mode line at the top says free chat or which question is focused. Five example questions (ours, not from the test set) are clickable on the start screen.
 - **Focus on a question (optional)** in the sidebar: area → credit group → question, built by `retrieve.criteria_questions` from the index. The focused question's text and points appear in the mode line and its retrieval boosts apply.
-- **Sources:** each cited source once, numbered like the answer. Labels come from `present.display_label`: `NC 2021 Manual · 6.2.1.1 · Indoor Environment` for the manual, title · date · page for Wake Tech documents. A 2–3 line snippet (`present.snippet`, the lines sharing the most words with the answer) is shown, with the full chunk in an expander and **Open doc** rendering the whole cleaned document.
-- **Real project example:** for the focused question, or an answer citing one manual question, the Wake Tech documents the manual links to, with Open buttons, and linked files not converted yet as "not available yet".
+- **Sources** are one compact row of links under the answer, numbered like the answer: `[1] NC 2021 Manual · 6.1.4.1 · Indoor Environment ↗`. Labels come from `present.display_label` (title · date · page for Wake Tech documents). Clicking one opens a dialog with a 2–3 line snippet (`present.snippet`, the lines sharing the most words with the answer), the source details, any caveat, and an **Open full doc** toggle that renders the whole cleaned document. No chunk text is shown in the chat itself. A refusal shows its closest sources as one "Closest sources:" line.
+- **Real project example:** for the focused question, or an answer citing one manual question, one link row of the Wake Tech documents the manual links to, plus the linked files not converted yet as "not available yet".
 - **Caveat warnings** come from the cited sources' metadata, not from the model.
-- **Debug** (sidebar) shows each source's score breakdown, the mode (json/text/code-refusal), latency and prompt tokens.
+- **Debug** (sidebar) shows the rewritten search query for follow-ups, each retrieved chunk's score breakdown, the mode (json/text/code-refusal/code-meta), latency and prompt tokens.
 - The model is **warmed up** when the app starts, so the first question isn't slow.
 
 ## Evaluation → `gbi_rag.eval`

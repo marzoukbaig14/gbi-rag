@@ -50,7 +50,9 @@ Rules:
 5. If the sources do not answer the question, say so. Do not guess. A question about what the Wake Tech
    project did needs a Wake Tech source; the manual alone does not answer it.
 6. Mention a caveat only when a source you use has a CAVEAT line, and give that source's number.
-7. If sources give different figures for the same thing, give the newest by Date and mention the older one."""
+7. If sources give different figures for the same thing, give the newest by Date and mention the older one.
+8. If the question asks two things, answer both. If the sources answer only one part, answer it and say
+   which part to ask about separately."""
 
 # Invented examples (question 9.9.9.1 doesn't exist); never built from the test questions (ADR 0005).
 EXAMPLE_SOURCES = """Sources:
@@ -189,11 +191,17 @@ def fit_to_context(system: str, question: str, chunks: list[dict], build) -> lis
 
 
 def _chat(system: str, user: str, *, schema: dict | None = None, on_token=None,
-          history: list[dict] | None = None) -> tuple[str, dict]:
-    """One Ollama call. Streams to on_token(piece) when given. Returns (text, token stats)."""
+          history: list[dict] | None = None, followup: list[dict] | None = None) -> tuple[str, dict]:
+    """One Ollama call. Streams to on_token(piece) when given. Returns (text, token stats).
+
+    Message order: system, then `history` (earlier turns of the conversation), then the current
+    `user` message, then `followup` (turns after it, used by the JSON retry: the bad reply and the
+    correction request).
+    """
     import ollama
 
-    messages = [{"role": "system", "content": system}, {"role": "user", "content": user}, *(history or [])]
+    messages = [{"role": "system", "content": system}, *(history or []), {"role": "user", "content": user},
+                *(followup or [])]
     kwargs = {"model": config.LLM_MODEL, "messages": messages,
               "options": {"temperature": config.LLM_TEMPERATURE, "num_ctx": config.LLM_NUM_CTX}}
     if schema:
@@ -416,7 +424,8 @@ def has_project_evidence(chunks: list[dict], min_cosine: float | None = None) ->
     return any(c.get("collection") == "wake-tech-evidence" and (c.get("cosine") or 0) >= threshold for c in chunks)
 
 
-def generate_v1(question: str, chunks: list[dict], structured: bool | None = None, on_token=None) -> dict:
+def generate_v1(question: str, chunks: list[dict], structured: bool | None = None, on_token=None,
+                history: list[dict] | None = None) -> dict:
     """v1 answer: code refusal check, LLM call (JSON with one retry, else plain text), then finalize.
 
     Returns:
@@ -440,10 +449,10 @@ def generate_v1(question: str, chunks: list[dict], structured: bool | None = Non
     user = build_prompt_v1(question, used)
     reply, mode = None, "text"
     if structured:
-        raw, stats = _chat(system, user, schema=ANSWER_SCHEMA)
+        raw, stats = _chat(system, user, schema=ANSWER_SCHEMA, history=history)
         reply, mode = parse_json_reply(raw), "json"
         if reply is None:  # retry once, telling the model what went wrong
-            raw, stats = _chat(system, user, schema=ANSWER_SCHEMA, history=[
+            raw, stats = _chat(system, user, schema=ANSWER_SCHEMA, history=history, followup=[
                 {"role": "assistant", "content": raw},
                 {"role": "user", "content": "That was not valid JSON for the schema. Reply with only the JSON object."}])
             reply = parse_json_reply(raw)
@@ -451,7 +460,7 @@ def generate_v1(question: str, chunks: list[dict], structured: bool | None = Non
             system = system_prompt_v1(False)
             mode = "json->text"
     if reply is None:
-        raw, stats = _chat(system, user, on_token=on_token)
+        raw, stats = _chat(system, user, on_token=on_token, history=history)
         reply = parse_plain_reply(raw)
     return {**out, **stats, "raw_answer": raw, "mode": mode,
             **finalize(reply, used, project_question=needs_project_evidence(question))}
@@ -497,11 +506,14 @@ def answer_words(answer: str) -> int:
 
 
 def ask(question: str, k: int = config.TOP_K, pipeline: str = config.PIPELINE, focus: str | None = None,
-        structured: bool | None = None, on_token=None) -> dict:
+        structured: bool | None = None, on_token=None, history: list[dict] | None = None) -> dict:
     """Retrieve then generate.
 
     Args:
         on_token: v1 plain-text mode only: called with each piece of the answer as it streams.
+        history: earlier turns, [{"role": "user"|"assistant", "content": str}], oldest first (v1).
+            A context-dependent message is rewritten into a standalone search query from them
+            (ADR 0006); the model sees the history before the current question.
 
     Returns:
         {"answer", "status" ("answered", "not_found", "unsupported"), "mode", "sources" (v1: cited
@@ -511,7 +523,20 @@ def ask(question: str, k: int = config.TOP_K, pipeline: str = config.PIPELINE, f
         "estimated_tokens", "latency_s"}
     """
     start = time.perf_counter()
-    chunks = retrieve(question, k, pipeline=pipeline, focus=focus)
+    search_query = question
+    if pipeline != "naive":
+        from gbi_rag import conversation
+
+        meta = conversation.meta_answer(question)
+        if meta:
+            return {"answer": meta, "status": "meta", "mode": "code-meta", "sources": [], "used": [], "cited": [],
+                    "caveats": [], "model_caveats": [], "retrieved": [], "raw_answer": meta,
+                    "words": answer_words(meta), "prompt_tokens": None, "estimated_tokens": 0,
+                    "search_query": question, "latency_s": round(time.perf_counter() - start, 2)}
+        history = conversation.trim_history(history)
+        if conversation.needs_rewrite(question, history):
+            search_query = conversation.rewrite_query(question, history, focus=focus)
+    chunks = retrieve(search_query, k, pipeline=pipeline, focus=focus)
     if pipeline == "naive":
         out = generate_full(question, chunks, pipeline)
         answer = out["answer"]
@@ -519,7 +544,7 @@ def ask(question: str, k: int = config.TOP_K, pipeline: str = config.PIPELINE, f
                   "mode": "text", "sources": out["used"], "used": out["used"], "cited": cited_labels(answer),
                   "caveats": caveats_for(answer, out["used"]), "model_caveats": []}
     else:
-        out = generate_v1(question, chunks, structured=structured, on_token=on_token)
+        out = generate_v1(question, chunks, structured=structured, on_token=on_token, history=history or None)
         cited = out["cited"]
         result = {"answer": out["answer"], "status": out["status"], "mode": out["mode"], "sources": cited,
                   "used": out["used"], "cited": [label(c) for c in cited],
@@ -527,7 +552,7 @@ def ask(question: str, k: int = config.TOP_K, pipeline: str = config.PIPELINE, f
                   "model_caveats": out["model_caveats"]}
     return {**result, "retrieved": chunks, "raw_answer": out["raw_answer"], "words": answer_words(result["answer"]),
             "prompt_tokens": out["prompt_tokens"], "estimated_tokens": out["estimated_tokens"],
-            "latency_s": round(time.perf_counter() - start, 2)}
+            "search_query": search_query, "latency_s": round(time.perf_counter() - start, 2)}
 
 
 def main(argv: list[str]) -> int:

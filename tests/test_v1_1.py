@@ -62,6 +62,8 @@ def test_cap_per_doc_never_drops_the_named_question():
     out = cap_per_doc(chunks, 5, 3, pinned={"9.1.1.1"})
     assert [c.get("question") for c in out] == ["", "", "", "9.1.1.1", None]
     assert "9.1.1.1" not in [c.get("question") for c in cap_per_doc(chunks, 4, 3)]  # without pinning it's capped
+    low = [{"doc_file": "a", "question": ""}] * 5 + [{"doc_file": "a", "question": "9.1.1.1"}]
+    assert [c.get("question") for c in cap_per_doc(low, 3, 3, pinned={"9.1.1.1"})] == ["", "", "9.1.1.1"]  # ranked 6th
 
 
 def test_path_filter():
