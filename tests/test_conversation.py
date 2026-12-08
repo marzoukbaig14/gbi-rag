@@ -85,3 +85,15 @@ def test_meta_answer_routes_whole_questionnaire_questions(monkeypatch):
     assert conversation.meta_answer("How many points in total?")
     assert conversation.meta_answer("How many points does 9.1.1 have?") is None  # a specific group: retrieval
     assert conversation.meta_answer("What does 9.1.1.1 ask?") is None
+
+
+def test_points_back_and_focus_note(monkeypatch):
+    assert conversation.points_back("What proof does this question need?")
+    assert not conversation.points_back("What proof does 9.1.1.1 need?")
+    assert not conversation.points_back("What is a widget log?")
+    seen = {}
+    monkeypatch.setattr(conversation, "question_text", lambda n: "Are widgets installed?")
+    monkeypatch.setattr(generate, "retrieve", lambda q, k, pipeline, focus: seen.setdefault("search", q) and [])
+    out = generate.ask("What proof does this question need?", pipeline="v1", focus="9.1.1.1", about="9.1.1.1.2")
+    assert seen["search"] == "What proof does this question need? (question 9.1.1.1.2: Are widgets installed?)"
+    assert out["search_query"] == seen["search"] and out["status"] == "not_found"  # no chunks retrieved

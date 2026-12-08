@@ -506,7 +506,8 @@ def answer_words(answer: str) -> int:
 
 
 def ask(question: str, k: int = config.TOP_K, pipeline: str = config.PIPELINE, focus: str | None = None,
-        structured: bool | None = None, on_token=None, history: list[dict] | None = None) -> dict:
+        structured: bool | None = None, on_token=None, history: list[dict] | None = None,
+        about: str | None = None) -> dict:
     """Retrieve then generate.
 
     Args:
@@ -514,6 +515,8 @@ def ask(question: str, k: int = config.TOP_K, pipeline: str = config.PIPELINE, f
         history: earlier turns, [{"role": "user"|"assistant", "content": str}], oldest first (v1).
             A context-dependent message is rewritten into a standalone search query from them
             (ADR 0006); the model sees the history before the current question.
+        about: the exact question number on screen (Workspace), defaulting to `focus`. A message
+            that points back ("this question", "it") without a number of its own is tied to it.
 
     Returns:
         {"answer", "status" ("answered", "not_found", "unsupported"), "mode", "sources" (v1: cited
@@ -535,7 +538,14 @@ def ask(question: str, k: int = config.TOP_K, pipeline: str = config.PIPELINE, f
                     "search_query": question, "latency_s": round(time.perf_counter() - start, 2)}
         history = conversation.trim_history(history)
         if conversation.needs_rewrite(question, history):
-            search_query = conversation.rewrite_query(question, history, focus=focus)
+            search_query = conversation.rewrite_query(question, history, focus=about or focus)
+    model_question = question
+    target = about or focus
+    if pipeline != "naive" and target and search_query == question and conversation.points_back(question):
+        text = conversation.question_text(target)
+        search_query = f"{question} (question {target}{': ' + text[:150] if text else ''})"
+        model_question = (f"{question}\n(\"This question\" means NC 2021 question {target}"
+                          + (f": \"{text[:300]}\"" if text else "") + ".)")
     chunks = retrieve(search_query, k, pipeline=pipeline, focus=focus)
     if pipeline == "naive":
         out = generate_full(question, chunks, pipeline)
@@ -544,7 +554,7 @@ def ask(question: str, k: int = config.TOP_K, pipeline: str = config.PIPELINE, f
                   "mode": "text", "sources": out["used"], "used": out["used"], "cited": cited_labels(answer),
                   "caveats": caveats_for(answer, out["used"]), "model_caveats": []}
     else:
-        out = generate_v1(question, chunks, structured=structured, on_token=on_token, history=history or None)
+        out = generate_v1(model_question, chunks, structured=structured, on_token=on_token, history=history or None)
         cited = out["cited"]
         result = {"answer": out["answer"], "status": out["status"], "mode": out["mode"], "sources": cited,
                   "used": out["used"], "cited": [label(c) for c in cited],

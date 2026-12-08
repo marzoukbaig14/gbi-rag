@@ -47,6 +47,22 @@ def needs_rewrite(message: str, history: list[dict] | None) -> bool:
     return bool(history) and bool(DEICTIC_RE.search(message)) and not named_criteria(message)
 
 
+def question_text(number: str) -> str:
+    """The parsed questionnaire's text for a question number, or '' (no data or unknown number)."""
+    try:
+        from gbi_rag import questionnaire
+
+        item = questionnaire.load().items.get(number)
+    except (OSError, ValueError):
+        return ""
+    return item.text if item else ""
+
+
+def points_back(message: str) -> bool:
+    """The message refers to something not named in it ("this question", "it") and names no number."""
+    return bool(DEICTIC_RE.search(message)) and not named_criteria(message)
+
+
 def valid_rewrite(message: str, query: str) -> bool:
     q = query.strip()
     return 3 <= len(q) <= max(4 * len(message), 250)

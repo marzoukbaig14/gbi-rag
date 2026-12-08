@@ -75,7 +75,7 @@ def render() -> None:
             st.markdown("**Try one of these:**")
             cols = st.columns(len(EXAMPLES))
             for col, example in zip(cols, EXAMPLES):
-                if col.button(example, key=f"example-{example}", use_container_width=True):
+                if col.button(example, key=f"example-{example}", width="stretch"):
                     pending = example
     if messages and st.sidebar.button("Clear conversation"):
         messages.clear()

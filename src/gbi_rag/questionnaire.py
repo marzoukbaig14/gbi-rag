@@ -31,6 +31,7 @@ CONDITION_RE = re.compile(r"only visible if\s+([\d.]+[A-Z]?(?:\.\d+)*)\s+is answ
 PAIR_RE = re.compile(r"\s*(.+?)\s*=\s*(-?\d+(?:\.\d+)?)\s*\(max\s*(\d+(?:\.\d+)?)\)\s*")
 BULLET_RE = re.compile(r"^•\s*(.+?)\s*\((\d+)\s*points?\)\s*$")
 INT_RE = re.compile(r"^\d+$")
+PRIVATE_USE_RE = re.compile("[\ue000-\uf8ff]")  # PDF symbol-font glyphs with no meaning in text
 QUESTION_LIST_RE = re.compile(r"^- \*\*(\d[\w.]*):\*\*\s*(.+)$")
 FRONT_FIELD_RE = re.compile(r'^(\w+):\s*"?(.*?)"?\s*$')
 
@@ -329,7 +330,7 @@ def parse_doc(text: str, doc_file: str = "") -> Group | None:
             own_condition = (m.group(1).rstrip("."), re.sub(r"[\s|]+", " ", m.group(2)).strip()) if m else None
         parts = _section_parts(sec["lines"])
         q_text = listed.get(num) or " ".join(x for x in parts["text"] if x).strip()
-        q_text = re.sub(r"\s+", " ", q_text)
+        q_text = re.sub(r"\s+", " ", PRIVATE_USE_RE.sub("", q_text)).strip()
         options = parse_scoring(parts["scoring"]) if parts["scoring"] else []
         options = [o for o in options if o.label]
         if points and any(o.max > points or o.points > o.max for o in options):

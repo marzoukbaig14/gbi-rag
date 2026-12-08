@@ -15,6 +15,7 @@ sys.path.insert(0, str(Path(__file__).parent))  # app/ modules (ui, pages) impor
 
 import ask_page  # noqa: E402
 import ui  # noqa: E402
+import workspace_page  # noqa: E402
 
 st.set_page_config(page_title="GBI Green Globes assistant", page_icon="🌿", layout="wide")
 
@@ -28,5 +29,6 @@ ui.load_embedder()
 if not ui.warm_model():
     st.warning("The language model didn't respond to the warm-up. Answers may fail until Ollama is running.")
 
-pages = [st.Page(ask_page.render, title="Ask", icon="💬", url_path="ask", default=True)]
+pages = [st.Page(workspace_page.render, title="Workspace", icon="📋", url_path="workspace", default=True),
+         st.Page(ask_page.render, title="Ask", icon="💬", url_path="ask")]
 st.navigation(pages).run()

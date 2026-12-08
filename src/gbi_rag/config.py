@@ -41,6 +41,10 @@ RAW_DIR: Path = _path("RAW_DIR", "data/raw")
 CATALOG_PATH: Path = _path("CATALOG_PATH", "data/catalog.csv")
 SORTED_DIR: Path = _path("SORTED_DIR", "data/sorted")
 EVAL_DIR: Path = _path("EVAL_DIR", "data/eval")
+# Workspace projects (JSON, gitignored, never indexed; ADR 0006)
+PROJECTS_DIR: Path = _path("PROJECTS_DIR", "data/projects")
+# Evidence pre-check: largest upload accepted, in MB (text is extracted in memory only)
+EVIDENCE_MAX_MB: float = float(os.getenv("EVIDENCE_MAX_MB", "10"))
 CHROMA_DIR: Path = _path("CHROMA_DIR", "chroma_db")
 
 # Pipeline: "v1" (structure-aware, ADR 0004) or "naive" (fixed windows, the baseline).

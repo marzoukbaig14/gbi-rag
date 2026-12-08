@@ -168,7 +168,8 @@ def history_for(messages: list[dict]) -> list[dict]:
     return [{"role": m["role"], "content": m["content"]} for m in messages]
 
 
-def answer_into(messages: list[dict], question: str, focus: str | None, debug: bool, key: str) -> None:
+def answer_into(messages: list[dict], question: str, focus: str | None, debug: bool, key: str,
+                about: str | None = None) -> None:
     """Ask the pipeline (with the earlier turns as history), show the answer and store it."""
     history = history_for(messages)
     messages.append({"role": "user", "content": question})
@@ -178,7 +179,7 @@ def answer_into(messages: list[dict], question: str, focus: str | None, debug: b
         try:
             if config.STRUCTURED:
                 with st.spinner("Searching the documents and writing an answer..."):
-                    result = ask(question, pipeline=config.PIPELINE, focus=focus, history=history)
+                    result = ask(question, pipeline=config.PIPELINE, focus=focus, history=history, about=about)
             else:  # plain-text mode streams the answer as it's written
                 box, parts = st.empty(), []
 
@@ -187,7 +188,8 @@ def answer_into(messages: list[dict], question: str, focus: str | None, debug: b
                     box.markdown("".join(parts) + " ▌")
 
                 with st.spinner("Searching the documents..."):
-                    result = ask(question, pipeline=config.PIPELINE, focus=focus, on_token=on_token, history=history)
+                    result = ask(question, pipeline=config.PIPELINE, focus=focus, on_token=on_token, history=history,
+                                 about=about)
                 box.empty()
         except (IndexNotReadyError, LLMNotReadyError) as e:
             load_collection.clear()
