@@ -175,7 +175,7 @@ Optional: put the GBI glossary (one term per line, from the data guide) in `data
 uv run python -m gbi_rag.index
 ```
 
-Verify: the output ends with two lines like `Indexed 1020 chunks from 98 docs into 'gbi_v1' at .../chroma_db` and `Indexed 1342 chunks from 98 docs into 'gbi_naive' ...`. Warnings about `Redirects are currently not supported` or `unauthenticated requests to the HF Hub` are harmless. To rebuild only one: `uv run python -m gbi_rag.index --config v1`.
+Verify: the output ends with two lines like `Indexed 1019 chunks from 98 docs into 'gbi_v1' at .../chroma_db` and `Indexed 1342 chunks from 98 docs into 'gbi_naive' ...`. Warnings about `Redirects are currently not supported` or `unauthenticated requests to the HF Hub` are harmless. To rebuild only one: `uv run python -m gbi_rag.index --config v1`.
 
 **8. Run the app.**
 
@@ -183,7 +183,7 @@ Verify: the output ends with two lines like `Indexed 1020 chunks from 98 docs in
 uv run streamlit run app/streamlit_app.py
 ```
 
-The terminal prints `You can now view your Streamlit app in your browser` and a URL. Open http://localhost:8501 in your browser (it doesn't open by itself; `.streamlit/config.toml` turns that off so Streamlit's first-run email prompt doesn't block startup). Verify: type `What are the VOC limits for flooring?` and you get an answer with citations like `[<evidence file>.pdf p.2]` or `[Green_Globes_..._Manual.pdf pp.A-B §6.2.1.1]`, any caveats as yellow warnings, and a **Sources** expander. In the sidebar, pick an assessment area, credit group and question: the question's text and points appear above the chat and answers are focused on it. Leave the area at `(any)` for free chat. The first time, the page itself takes about 15 s to appear (it loads the embedding model) and the first answer takes 10–30 s while Ollama loads the LLM into memory. The app only listens on localhost, so others on your network can't open it. Stop the app with Ctrl+C.
+The terminal prints `You can now view your Streamlit app in your browser` and a URL. Open http://localhost:8501 in your browser (it doesn't open by itself; `.streamlit/config.toml` turns that off so Streamlit's first-run email prompt doesn't block startup). Verify: the page shows **Mode: free chat** and five example questions. Click one, or type `What are the VOC limits for flooring?`. You get a short answer with numbered citations `[1]`, `[2]`, then a **Sources** list: each source is labeled `NC 2021 Manual · <question> · <area>` or with a Wake Tech document's title and date, shows a 2–3 line snippet, has a **Full chunk** expander and an **Open doc** button that shows the whole document. Caveats (expired, transcribed or conflicting sources) appear as yellow warnings. In the sidebar under **Focus on a question (optional)**, pick an area, credit group and question: the mode line changes to the focused question with its text and points, and **Real project example** lists the Wake Tech documents the manual links to (files not converted yet are listed as "not available yet"). Set the area back to `(any)` for free chat. **Debug** in the sidebar shows retrieval scores. The first time, the page takes about 15–30 s to appear (it loads the embedding model and warms up the LLM). The app only listens on localhost, so others on your network can't open it. Stop the app with Ctrl+C.
 
 ### Windows
 
@@ -353,6 +353,12 @@ It uses the pipeline set by `PIPELINE` (default `v1`). To try the baseline once:
 uv run python -m gbi_rag.ingest v1
 ```
 
+**Check the text repairs.** The manual's PDF headings were extracted with overlapping text layers (`P Performance erformance`). Ingest repairs them with code rules ([ADR 0005](adr/0005-v1-1-polish.md)). This prints how many fixes were applied and which suspicious patterns remain, with examples:
+
+```bash
+uv run python -m gbi_rag.textfix
+```
+
 **Run the tests** (fast; they don't need Ollama, the index or the documents):
 
 ```bash
@@ -424,20 +430,25 @@ Verify: it ends with `Done. N files, M after removing duplicates.` and lists the
 
 ## Evaluation
 
-This measures the `naive` baseline against `v1` on GBI's 16 test questions plus 4 out-of-scope questions of ours. Design: [ADR 0004](adr/0004-v1-ingest-and-eval.md). Everything it reads and writes is under `data/eval/` (gitignored: the questions and answers quote NDA documents).
+This measures the configs on GBI's 16 test questions plus 4 out-of-scope questions of ours: `naive` (the v0 baseline), `v1.1` (the default: embeddings with boosts, JSON answers), `v1.1-nostruct` (plain-text answers instead of JSON), `v1.1+hybrid` (adds BM25 keyword search) and `v1.1+hybrid-nostruct` (both). Each config sets its own `HYBRID` and `STRUCTURED`, whatever `.env` says. The report also includes the earlier `v1` run as `v1.0`. Design: [ADR 0004](adr/0004-v1-ingest-and-eval.md), [ADR 0005](adr/0005-v1-1-polish.md). Everything it reads and writes is under `data/eval/` (gitignored: the questions and answers quote NDA documents).
 
 **1. The questions file.** `data/eval/gbi_questions.jsonl` has one JSON object per line: `id`, `source` (`gbi` or `ours`), `question`, `expected_answer`, `expected_docs` and `required_docs` (doc file names from `data/catalog.csv`), `caveat` (`expiry`, `dates`, `conflict` or empty) and `answerable`. It is shared outside git with the documents; it was written from `data/reference/GBI_RAG_Test_Questions.pdf`.
 
-**2. Run both configs.** Needs Ollama and both collections built. Each run takes about a minute:
+**2. Run the configs.** Needs Ollama and both collections built. Each run takes one to two minutes:
 
 ```bash
 uv run python -m gbi_rag.eval --config naive
-uv run python -m gbi_rag.eval --config v1
+uv run python -m gbi_rag.eval --config v1.1
+uv run python -m gbi_rag.eval --config v1.1-nostruct
+uv run python -m gbi_rag.eval --config v1.1+hybrid
+uv run python -m gbi_rag.eval --config v1.1+hybrid-nostruct
 ```
 
-Each run writes `data/eval/runs/<config>-<timestamp>/` with `results.jsonl` (per question: retrieved chunks, answer, citations, caveats, latency, prompt tokens), `metrics.json` (hit@5, latency median and p90, max prompt tokens) and `answers.md` (a readable dump for grading).
+To tune prompts or thresholds, use the dev questions, never the test set: `uv run python -m gbi_rag.eval --config v1.1 --dev` runs `data/eval/dev_questions.jsonl` (lines with `id` and `question`) into `runs/v1.1-dev-<timestamp>/`.
 
-**3. Grade the answers.** Read every answer in both `answers.md` files against the expected answer and the retrieved chunks, and write `data/eval/grades.csv` with the header `config,id,correctness,citation_ok,caveat_ok,abstain_ok,reason`: correctness `0`/`1`/`2` for the GBI questions, `citation_ok` yes/no, `caveat_ok` for Q10–Q12, `abstain_ok` for the out-of-scope questions, and a one-line reason. Leave a cell empty when it doesn't apply. Optional: notes in `data/eval/analysis.md` are appended to the report.
+Each run writes `data/eval/runs/<config>-<timestamp>/` with `results.jsonl` (per question: retrieved chunks, answer, status, mode, citations, caveats, words, latency, prompt tokens), `metrics.json` (hit@5, latency median and p90, max prompt tokens, answer words) and `answers.md` (a readable dump for grading).
+
+**3. Grade the answers.** Read every answer in each config's `answers.md` against the expected answer and the retrieved chunks, and write `data/eval/grades.csv` with the header `config,id,correctness,citation_ok,caveat_ok,abstain_ok,reason`: correctness `0`/`1`/`2` for the GBI questions, `citation_ok` yes/no, `caveat_ok` for Q10–Q12 (yes if the answer or the app's warnings flag it), `abstain_ok` for the out-of-scope questions, and a one-line reason. Leave a cell empty when it doesn't apply. Optional: notes in `data/eval/analysis.md` are appended to the report.
 
 **4. Make the report.**
 
@@ -445,7 +456,7 @@ Each run writes `data/eval/runs/<config>-<timestamp>/` with `results.jsonl` (per
 uv run python -m gbi_rag.eval report
 ```
 
-It writes `data/eval/results.md` (headline table, per-question results, failures) and `data/eval/naive-vs-v1.png` (bar chart for slides) from the latest run of each config and `grades.csv`. Needs the dev dependency `matplotlib`, which `uv sync` installs.
+It writes `data/eval/results.md` (headline table, per-question results, failures, dev questions) and `data/eval/eval-configs.png` (bar chart for slides) from the latest run of each config and `grades.csv`. Needs the dev dependency `matplotlib`, which `uv sync` installs.
 
 ---
 
@@ -497,6 +508,7 @@ Common cases:
 |---|---|---|
 | `LLM_MODEL` | No | `ollama pull <tag>` |
 | `LLM_TEMPERATURE`, `LLM_NUM_CTX`, `ANSWER_RESERVE`, `TOP_K`, `CANDIDATES` | No | Restart app |
+| `HYBRID`, `RRF_K`, `MAX_PER_DOC`, `EVIDENCE_MIN_COSINE`, `STRUCTURED` | No | Restart app. `HYBRID` is off by default (it scored lower, ADR 0005). `STRUCTURED=false` streams answers as plain text |
 | `PIPELINE` | No (both are built) | Restart app |
 | `CHUNK_SIZE`, `CHUNK_OVERLAP` | **Yes** (`naive` only) | |
 | `EMBED_MODEL` | **Yes** | First run downloads the new model |

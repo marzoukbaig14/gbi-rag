@@ -31,6 +31,11 @@ def _float(name: str, default: float) -> float:
     return float(os.getenv(name) or default)
 
 
+def _bool(name: str, default: bool) -> bool:
+    value = os.getenv(name)
+    return default if not value else value.strip().lower() in ("1", "true", "yes", "on")
+
+
 # Paths
 RAW_DIR: Path = _path("RAW_DIR", "data/raw")
 CATALOG_PATH: Path = _path("CATALOG_PATH", "data/catalog.csv")
@@ -56,11 +61,23 @@ CHUNK_OVERLAP: int = _int("CHUNK_OVERLAP", 150)
 TOP_K: int = _int("TOP_K", 5)
 # v1 only: how many nearest chunks are re-scored with boosts before taking TOP_K.
 CANDIDATES: int = _int("CANDIDATES", 40)
+# v1: merge BM25 keyword ranks with embedding ranks (reciprocal rank fusion, ADR 0005). Off by default:
+# it scored lower on the test set than embeddings + boosts alone (see ADR 0005).
+HYBRID: bool = _bool("HYBRID", False)
+RRF_K: int = _int("RRF_K", 60)
+# v1: at most this many of the TOP_K chunks from one document.
+MAX_PER_DOC: int = _int("MAX_PER_DOC", 3)
+# v1: a question about the project is refused in code unless a Wake Tech evidence chunk in the
+# top k has at least this cosine similarity. Calibrated on dev questions only (ADR 0005).
+EVIDENCE_MIN_COSINE: float = _float("EVIDENCE_MIN_COSINE", 0.6)
 
 # LLM
 LLM_PROVIDER: str = _str("LLM_PROVIDER", "ollama")
 LLM_MODEL: str = _str("LLM_MODEL", "qwen2.5:7b-instruct-q4_K_M")
-LLM_TEMPERATURE: float = _float("LLM_TEMPERATURE", 0.1)
+# 0 = deterministic: the same question gives the same answer in the app and the eval.
+LLM_TEMPERATURE: float = _float("LLM_TEMPERATURE", 0.0)
+# v1: ask Ollama for JSON matching a schema (answerable, answer, citations, caveats); else plain text.
+STRUCTURED: bool = _bool("STRUCTURED", True)
 # Passed on every call: Ollama's default (4096) silently truncates longer prompts.
 LLM_NUM_CTX: int = _int("LLM_NUM_CTX", 8192)
 # Tokens kept free for the answer when fitting retrieved chunks into LLM_NUM_CTX.

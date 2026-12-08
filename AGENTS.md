@@ -18,10 +18,12 @@ gbi-rag is a hand-rolled RAG assistant that answers questions about GBI's Green 
 
 ## Layout
 
+- `src/gbi_rag/textfix.py`: repair garbled PDF text layers with code rules (ADR 0005)
 - `src/gbi_rag/ingest.py`: load the sorted corpus; v1 structure-aware and naive chunking (ADR 0004)
 - `src/gbi_rag/index.py`: embed and store in Chroma (`gbi_v1`, `gbi_naive`)
-- `src/gbi_rag/retrieve.py`: similarity search with v1 metadata boosts
-- `src/gbi_rag/generate.py`: grounded prompt, context budget, LLM call, citations, caveats
+- `src/gbi_rag/retrieve.py`: embedding search (optional BM25 hybrid), boosts, per-doc cap, path filter
+- `src/gbi_rag/present.py`: source labels, snippets, linked project docs
+- `src/gbi_rag/generate.py`: grounded prompt, LLM call (JSON or text), answer validation in code
 - `src/gbi_rag/eval.py`: eval harness and naive-vs-v1 report
 - `src/gbi_rag/config.py`: settings (paths, model names, env vars)
 - `src/gbi_rag/discovery/`: unzip, inventory, dedupe, tag (local Qwen), and sort new doc batches (ADR 0003)
@@ -45,7 +47,8 @@ uv run python -m gbi_rag.discovery   # catalog and sort zips in data/incoming/ (
 uv run python -m gbi_rag.ingest   # preview chunking
 uv run python -m gbi_rag.index    # rebuild the index (--config naive|v1|all)
 uv run python -m gbi_rag.generate "question"   # CLI answer + sources
-uv run python -m gbi_rag.eval --config v1   # eval run -> data/eval/runs/; `eval report` -> results.md
+uv run python -m gbi_rag.eval --config v1.1   # eval run -> data/eval/runs/; `eval report` -> results.md
+uv run python -m gbi_rag.textfix   # report text-layer fixes and remaining suspicious patterns
 uv run pytest
 uv run streamlit run app/streamlit_app.py
 ```

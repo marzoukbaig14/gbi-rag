@@ -13,16 +13,16 @@ data/catalog.csv + data/sorted/nc/*.md            question (+ optional picked cr
    │  ingest.load_corpus   (canonical NC docs)       │  retrieve.embed_query   (adds bge query prefix)
    ▼                                                 ▼
 docs {header, body}                               query vector
-   │  ingest.chunk_v1      (or chunk_naive)          │  retrieve.retrieve      (cosine top-40 + metadata fetch,
-   ▼                                                 ▼                          boosts, then top-5)
+   │  textfix.clean, ingest.chunk_v1 (or naive)      │  retrieve.retrieve      (embeddings top-40 + BM25 top-40 +
+   ▼                                                 ▼                          metadata fetch, RRF, boosts, cap, top-5)
 chunks {id, text, page, question, header fields,  top-5 chunks + scores
         caveat, ...}                                 │  generate.fit_to_context (drop chunks until it fits)
-   │  index.embed_documents                          │  generate.build_prompt_v1 ([S1] label, date, CAVEAT)
+   │  index.embed_documents                          │  generate.build_prompt_v1 ([1] label, date, CAVEAT)
    ▼                                                 ▼
 vectors                                           grounded prompt
    │  index.build_index                              │  generate._generate_ollama (local Qwen 2.5, num_ctx 8192)
    ▼                                                 ▼
-chroma_db/ (gbi_v1, gbi_naive) ──────────────►    answer with [S#] → generate.render_citations → real labels
+chroma_db/ (gbi_v1, gbi_naive) ──────────────►    JSON reply → generate.finalize (check citations, caveats) → [1], [2]
 ```
 
 `generate.ask(question, pipeline=..., focus=...)` runs the whole query half and returns the answer, the sources, the cited labels, the caveats of the cited chunks, prompt tokens and latency. The CLI (`python -m gbi_rag.generate`), the Streamlit app, the eval harness and the smoke test all call it.
@@ -64,9 +64,13 @@ data/catalog.csv, data/sorted/<program>/<doc_type>/, data/reports/discovery-stat
 
 Command: `uv run python -m gbi_rag.index` (both configs; `--config v1` or `--config naive` for one)
 
-### 1. Load the corpus → `ingest.load_corpus`
+### 1. Load the corpus and repair the text → `ingest.load_corpus`, `textfix.clean`
 
 The index reads the discovery catalog, not a folder of PDFs. It keeps the catalog rows that are canonical (not a duplicate or older version), live under `nc/`, are Markdown, and are real documents. That gives 98 docs: the 76 NC 2021 Technical Reference Manual docs (one per credit group) and 22 Wake Tech project evidence docs. Each doc's YAML header is parsed with the same `parse_front_matter` discovery uses.
+
+**Repairing overlapping text layers (`textfix`, [ADR 0005](adr/0005-v1-1-polish.md)):** the manual's PDF headings were extracted twice, slightly offset, so "Performance" reads `P Performance erformance`: fragments *a* and *c* around the full word *b*, with *a* + *c* = *b*. `textfix.fix_garbled` keeps *b*. It also repairs a few partial forms that real text never has: `LLevel evel`, `Inde Indexx`, `90..1-2010`, `,,`, `MANA MANAGEMENT`. It runs only on v1 doc bodies (naive stays raw, as the baseline) and on documents shown with "Open doc". On the corpus it makes 487 fixes and leaves 26 suspicious patterns it can't repair safely (three-layer overlaps like `HV HVA AC`); `python -m gbi_rag.textfix` lists them.
+
+**Why code rules and not the LLM:** these are GBI's official criteria. An LLM asked to "clean up" text can change a number or a word, and nobody would notice. Each rule needs an echo (a word repeated as its own fragments) that real prose doesn't produce, and the tests include real text that must not change: repeated words (`the the`), `in inside side`, and normal acronyms.
 
 **Why excluded:** READMEs and manifests describe the bundle, not Green Globes. The business continuity plan (criterion 1.1.3.2) is about 20% of all corpus text but supports one credit, so its chunks would crowd the top 5 for unrelated questions.
 
@@ -78,6 +82,8 @@ The index reads the discovery catalog, not a folder of PDFs. It keeps the catalo
 - **A table is never split.** A tracking log's rows only make sense with their header row, so `ingest._blocks` keeps consecutive table rows together and `pack` never cuts one, even when the table alone is over the cap.
 - **Every chunk starts with a prefix** `title | Criterion X (Area) | section`. The prefix is embedded too, so "VOC" or "6.2.1" in a question matches even when the chunk body doesn't repeat them, and the model sees which doc a chunk is from.
 - **Every header field is copied onto every chunk** (criterion, area, document date, source files and pages, extraction, notes, points), plus `collection` (`nc2021-criteria` or `wake-tech-evidence`), `program=NC` and `program_version=2021`. Retrieval boosts, citations, caveats and the UI picker all read this metadata.
+- **Question chunks carry their credit group's total points** in the prefix (`credit group 6.2.1 total: 17 points`). Before, the total was only in the group's intro chunk, so "how many points is 6.2.1 worth" got one question's points.
+- **The manual's "Wake Tech project examples" links** (converted docs, and files not converted yet) are stored on the group's chunks as `linked_docs` / `linked_missing`, for the app's "Real project example". `sorted_path` is stored too, for "Open doc".
 - **Heading-only pieces are dropped.** A `##` heading followed directly by a page marker would otherwise become a chunk with no content.
 
 The **naive** chunker cuts the raw file text (header included) into 800-character windows with 150 characters of overlap, the v0 method. It keeps only the source file and the last page marker before each window.
@@ -106,13 +112,15 @@ The question is embedded with the same model, but first prefixed with `Represent
 
 **Why the query prefix:** bge models were trained with this instruction on the *question* side, so short questions land closer to the passages that answer them. It goes on queries **only**.
 
-### 6. Retrieve with boosts → `retrieve.retrieve`
+### 6. Retrieve: embeddings, boosts, cap (optional hybrid) → `retrieve.retrieve`
 
 - **naive:** Chroma's cosine top 5, nothing else.
 - **v1:**
-  1. Take the 40 nearest chunks (`CANDIDATES`).
-  2. If the question names a criterion or question number (`2.2.1.5`, `1.3.1A.1`), or a question is picked in the UI, also fetch that criterion's chunks by metadata, so they're candidates even if similarity alone would miss them.
-  3. Score each candidate: cosine similarity plus a **boost** (`retrieve.boost`), then take the top 5.
+  1. **Candidates:** the 40 nearest chunks by embedding; with `HYBRID=true` (off by default), also the 40 best by **BM25** keyword score; and, when the question names a criterion or question number or one is picked in the UI, that criterion's chunks fetched by metadata.
+  2. **Score:** by default, the cosine similarity. With `HYBRID=true`, each candidate gets its rank by cosine and its rank by BM25 within the candidate pool, and the two are merged with **reciprocal rank fusion** (`1/(60 + rank)` summed). The fused score is rescaled onto the pool's span of cosine scores.
+  3. **Boost:** add the metadata boost (table below). Nothing is filtered out by the boost.
+  4. **Path filter:** if the focused or named question has a path letter (`3.1.1B.1` is Path B; "Path B of 3.1.1" counts too), chunks of other paths in that credit group are dropped, unless nothing else is left.
+  5. **Cap:** take the top 5 with at most 3 from one document (`MAX_PER_DOC`), relaxing the cap only if too few documents are left. The chunk of the question the user named or picked is never capped out: without that, a manual doc's intro and guidance chunks could fill its 3 slots and push out the question chunk itself.
 
 | Boost | When |
 |---|---|
@@ -122,58 +130,79 @@ The question is embedded with the same model, but first prefixed with `Represent
 | +0.25 | chunk is the question picked in the UI |
 | +0.10 | chunk is in the picked question's credit group |
 
-**Why boost, not filter:** a filter that is wrong (a mis-parsed number, a question that spans two areas) silently removes the answer. A boost only reorders, so a strong similarity match still wins. Relevant chunks score about 0.75–0.85 cosine, so +0.15 moves a named question's chunks to the top without pulling in unrelated ones. The weights were set before the eval and not tuned on the test questions.
+**Why BM25 is there but off:** in the v1.1 eval, hybrid search answered 10 of 16 test questions fully right against 13 without it; on one question, keyword matches on the credit-group number pushed the one chunk holding the answer out of the top 5. The exact-string problem it was meant to solve (a group number with its point total) was already fixed by copying the group total into every question chunk. The reasoning below is why it may still help on a larger corpus.
 
-**Why numbers are matched by regex:** embeddings are weak at exact identifiers; `2.2.1.5` and `2.2.1.4` look almost the same to them. The metadata knows the exact number.
+**Why BM25 next to embeddings:** embeddings match meaning but are weak at exact strings. To them `6.2.1` and `6.2.2`, or "17 points" and "5 points", look almost the same. BM25 scores exact tokens, and the tokenizer keeps dotted numbers like `6.2.1` whole. BM25 is about 40 lines in `retrieve.BM25` and runs over all ~1,000 chunks in memory; no new dependency.
+
+**Why rank fusion, and why rescale:** BM25 scores and cosine similarities are on unrelated scales, so adding them would need a tuned weight. RRF only uses ranks, so it needs no tuning. But RRF spreads the pool over roughly 0.2 to 1.0, while the boosts were sized in cosine units, where the pool spans about 0.2. Rescaling the fused score onto the pool's cosine span keeps the boost weights from ADR 0004 meaning what they did. Without the rescale, a UI-picked question with a generic question like "what does this require?" lost to unrelated chunks.
+
+**Why a per-document cap:** a long tracking log could fill all 5 slots, so a question needing two documents (a log and a later deck) never saw the second one.
+
+**Why boost, not filter (except paths):** a wrong filter silently removes the answer; a boost only reorders. The path filter is the exception: Path A, B and C of a credit group are alternatives, and showing Path C's requirements for a Path B question is wrong, not just noisy.
 
 ### 7. Build the grounded prompt → `generate.system_prompt_v1`, `generate.build_prompt_v1`
 
-Each chunk goes into the prompt as a numbered source:
+Chunks that would show the same label (several chunks of one log, or of one manual question) are merged into one numbered source by `generate.group_sources`, so each source appears once. Each source goes into the prompt as:
 
 ```
-[S2] [<file> pp.A-B §6.2.1.1]
-Date: 2021-… | From: GBI NC 2021 Technical Reference Manual
+[2] NC 2021 Manual · 6.2.1.1 · Indoor Environment
+Date: 2022-02 | From: GBI NC 2021 Technical Reference Manual
 CAVEAT: … (only if the chunk has one)
 Text:
 …
 ```
 
-The v1 system prompt keeps the v0 rules (use only the sources, cite every claim, exact refusal) and adds: a Wake Tech question needs Wake Tech evidence; if a source has a CAVEAT, say so in a "Caveat:" sentence; if sources disagree, answer with the newest by date and mention the older figure. The GBI glossary is appended when `data/reference/glossary.txt` exists. It's kept outside the code because it names project firms from the NDA docs.
+The system prompt (`V1_RULES`):
+- answer only from the numbered sources, for NC 2021 only
+- lead with the answer in 1 to 3 sentences, then details
+- cite `[n]` after each sentence, each source at most once per sentence
+- quote numbers exactly and give totals when asked
+- say so when the sources don't answer; a question about what Wake Tech did needs a Wake Tech source
+- mention a caveat only for a source with a CAVEAT line
+- newest figure first when sources disagree
 
-**Why `[S2]` instead of the real label:** at first the prompt asked the model to copy labels like `[Green_Globes_..._Manual.pdf pp.A-B §2.2.1.5]`. The 7B model copied the example label from the prompt into unrelated answers, mis-copied long file names, wrapped labels as `[Source: …]`, and invented page ranges like `p.1-100`. Short source numbers are easy for it to copy correctly, and `generate.render_citations` swaps each `[S2]` for the real label after the answer comes back. An unknown number stays as `[S9]`, so a bad citation is visible, not hidden.
+It ends with the reply format and **two worked examples**, one answerable and one not, built on an invented question (9.9.9.1 doesn't exist) so they can't leak test answers. The glossary from `data/reference/glossary.txt` is appended when present.
 
-**Labels:** `[file p.N]` for evidence chunks with a page marker; `[file pp.A-B §question]` for manual chunks (the manual's page span from `source_pages` plus the question number); just `[file]` when neither is known. `generate.LABEL_RE` parses all of these back out of answers, and `cited_labels` expands `p.3-5` into pages but won't expand a range over 20 pages.
+**Why short numbers instead of file labels:** in v1.0 the 7B model copied the prompt's example label into unrelated answers, mis-copied long file names and invented page ranges. Numbers are easy to copy, and code turns them into labels people can read.
 
-**Why the exact refusal string:** `I couldn't find that in the GBI documents.` A fixed string is easy to detect in code and tells the user plainly that the documents don't cover the question. If retrieval returns nothing, `generate` returns it without calling the model. The prompt also says not to append it to an answer it already gave, which the 7B model otherwise sometimes does.
+### 8. Generate and check the answer → `generate.generate_v1`, `generate.finalize`, `generate.ask`
 
-### 8. Fit the context and generate → `generate.fit_to_context`, `generate.generate_full`, `generate.ask`
+1. **Code refusal first.** If the question is about the project ("Wake Tech", "WTCC", "the project") and no Wake Tech evidence chunk in the top 5 has cosine ≥ 0.6 (`EVIDENCE_MIN_COSINE`), the model isn't called. The answer is "That isn't in the documents we have. We have no Wake Tech project evidence on this." plus the closest manual sources. The threshold was set on our dev questions: a relevant evidence chunk scored 0.65, so anything higher would refuse real questions; the next check catches the rest.
+2. **Structured output** (`STRUCTURED=true`). Ollama's `format` gets a JSON schema: `answerable` (bool), `answer` (text with `[n]`), `citations` (numbers), `caveats` (`{text, source}`). If the reply doesn't parse, it's retried once with a note; then the call falls back to plain text. With `STRUCTURED=false` the answer is plain text and streams in the app.
+3. **`finalize` enforces the rules in code:**
+   - `answerable: false` → "That isn't in the documents we have." plus the closest sources.
+   - Citation numbers not in the prompt are dropped; repeated ones in a sentence are removed; the rest are renumbered `[1]`, `[2]` in order of first use.
+   - A caveat survives only if its source is a retrieved chunk with caveat metadata. The model can no longer invent one. In plain-text mode, `Caveat:` sentences are checked the same way.
+   - No valid citation left → "I couldn't support an answer with the sources found."
+   - A project question whose answer cites no Wake Tech evidence → the project refusal from step 1.
+4. **Temperature 0** everywhere, so the app and the eval give the same answer to the same question.
 
-Ollama's default context is 4,096 tokens, and it **silently truncates** a longer prompt, usually cutting the sources. So `num_ctx=8192` is passed on every call, and before calling, `fit_to_context` estimates the prompt at 1 token per 3 characters (conservative for tables and numbers) and drops the lowest-ranked chunks until system prompt + sources + question fit in 8,192 − 1,024 (`ANSWER_RESERVE`, room for the answer). Ollama's real `prompt_eval_count` is recorded; in the eval the largest v1 prompt was 3,472 tokens, so nothing was dropped.
+The token budget is as before: `num_ctx=8192` on every call, and `fit_to_context` drops the lowest-ranked chunks until the prompt fits in 8,192 − 1,024.
 
-The prompt goes to Ollama through the `ollama` Python package with `temperature=0.1`. `generate` branches on `LLM_PROVIDER`; only `ollama` exists.
+**Why a local quantized model (Qwen 2.5 7B Instruct, Q4_K_M):** see [ADR 0002](adr/0002-local-llm.md). Free, private (NDA text never leaves the machine), and good enough to read about 1,500 words of retrieved text and summarize it with citations.
 
-**Why a local quantized model (Qwen 2.5 7B Instruct, Q4_K_M):** see [ADR 0002](adr/0002-local-llm.md). Free, private (NDA text never leaves the machine), and good enough, because in RAG the model only has to read about 1,500 words of retrieved text and summarize it with citations.
+### 9. Show it → `app/streamlit_app.py`, `present.py`
 
-### 9. Show it → `app/streamlit_app.py`
-
-- **Free chat** works with nothing picked.
-- **The sidebar's criterion picker** (area → credit group → question) is built by `retrieve.criteria_questions` from the criteria chunks' metadata, so it always matches the index. Picking a question shows its text and max points and passes `focus` to `ask`, which applies the +0.25/+0.10 boosts.
-- **Caveats of the cited chunks** are shown as yellow warnings under the answer, whether or not the model mentioned them. The prompt rule is followed only about two times in three, so the app doesn't rely on it.
+- **Free chat is the default**, labeled "Ask anything about Green Globes NC 2021". A mode line at the top says free chat or which question is focused. Five example questions (ours, not from the test set) are clickable on the start screen.
+- **Focus on a question (optional)** in the sidebar: area → credit group → question, built by `retrieve.criteria_questions` from the index. The focused question's text and points appear in the mode line and its retrieval boosts apply.
+- **Sources:** each cited source once, numbered like the answer. Labels come from `present.display_label`: `NC 2021 Manual · 6.2.1.1 · Indoor Environment` for the manual, title · date · page for Wake Tech documents. A 2–3 line snippet (`present.snippet`, the lines sharing the most words with the answer) is shown, with the full chunk in an expander and **Open doc** rendering the whole cleaned document.
+- **Real project example:** for the focused question, or an answer citing one manual question, the Wake Tech documents the manual links to, with Open buttons, and linked files not converted yet as "not available yet".
+- **Caveat warnings** come from the cited sources' metadata, not from the model.
+- **Debug** (sidebar) shows each source's score breakdown, the mode (json/text/code-refusal), latency and prompt tokens.
+- The model is **warmed up** when the app starts, so the first question isn't slow.
 
 ## Evaluation → `gbi_rag.eval`
 
-`uv run python -m gbi_rag.eval --config {naive,v1}` asks the 16 GBI test questions plus 4 out-of-scope questions and records the retrieved chunks, answer, citations, latency and prompt tokens. hit@5 (an expected doc in the top 5) and latency are computed automatically. Answer correctness, citation support, caveat flagging and abstention are graded by a person reading each answer into `data/eval/grades.csv`; with 40 answers that's faster and more trustworthy than tuning an LLM judge. `eval report` turns the runs and grades into `data/eval/results.md` and a bar chart. All of it stays in `data/eval/`, because the questions and answers quote NDA text. How to run it: [setup.md](setup.md#evaluation).
+`uv run python -m gbi_rag.eval --config {naive,v1.1,v1.1-nostruct,v1.1+hybrid,v1.1+hybrid-nostruct}` asks the 16 GBI test questions plus 4 out-of-scope questions and records the retrieved chunks, answer, citations, latency and prompt tokens. hit@5 (an expected doc in the top 5), latency and answer length in words are computed automatically. Answer correctness, citation support, caveat flagging and abstention are graded by a person reading each answer into `data/eval/grades.csv`; with 40 answers that's faster and more trustworthy than tuning an LLM judge. `eval report` turns the latest run of each config (and the ADR 0004 run as `v1.0`) and the grades into `data/eval/results.md` and a bar chart. Prompt wording and thresholds are tuned only on our own dev questions (`--dev`), never on the test questions. All of it stays in `data/eval/`, because the questions and answers quote NDA text. How to run it: [setup.md](setup.md#evaluation).
 
 ## Known issues
 
-From the v1 eval (details in `data/eval/results.md`):
+See `data/eval/results.md` for the current failures and why. Structural limits:
 
-- **Invented caveats.** The 7B model adds a "Caveat:" sentence to about a third of answers whose sources have no CAVEAT line. Next step: allow the sentence only when a cited source has one, and strip it otherwise.
-- **Partial numeric answers.** Answers give the first figure and drop totals or second figures.
-- **One doc can fill the top 5.** A question that needs two docs (a log and a later deck) gets five chunks of the log. Next step: cap chunks per doc.
-- **Credit-group totals live in the group's intro chunk**, which question chunks outrank, so "how many points is 6.2.1 worth" gets one question's points. Next step: put the group total in every question chunk's prefix.
-- **Out-of-scope questions answered from nearby content** (an Existing Buildings question answered with NC figures). Next step: refuse in code when a Wake Tech question retrieves no Wake Tech evidence.
-- **Refusal plus citations.** The model sometimes declines and then appends citations; the eval's exact-match refusal check misses these.
+- **Three-layer text overlaps** (`HV HVA AC`, `S ST TAND ANDARD ARD`) are left as they are; no rule repairs them without risking real text.
+- **The evidence threshold can't tell relevant from nearby project evidence** (0.65 vs 0.654 on two dev questions). The "a project answer must cite project evidence" check does most of the work.
+- **The 7B model still gives partial answers** to multi-part numeric questions.
+- **Every rule is enforced after the call.** A model that ignores the prompt gets a refusal or "couldn't support" message rather than a wrong citation, which is safer but can hide a right answer.
 
 ## Knobs to tune later
 
@@ -185,9 +214,12 @@ From the v1 eval (details in `data/eval/results.md`):
 | `MAX_CHUNK_CHARS` | `ingest.py` | v1 chunk size cap (keep ≤ what the embedder reads) |
 | `CHUNK_SIZE`, `CHUNK_OVERLAP` | `.env` | naive baseline only. Requires rebuilding the index |
 | `EMBED_MODEL` (e.g. `bge-base-en-v1.5`) | `.env` | Retrieval quality vs speed. Requires rebuilding the index |
-| Per-doc cap in the top k | `retrieve.retrieve` (not built) | Multi-doc questions |
+| `HYBRID`, `RRF_K` | `.env` | Keyword vs meaning matching (off by default; scored lower) |
+| `MAX_PER_DOC` | `.env` | Multi-doc questions vs depth in one doc |
+| `EVIDENCE_MIN_COSINE` | `.env` | How readily project questions are refused in code |
+| `STRUCTURED` | `.env` | JSON with validation vs streamed plain text |
 | Re-ranking (cross-encoder over the candidates) | new step after retrieve | Better ordering of the top k |
-| Prompt rules | `generate.V1_RULES` | Caveat and refusal reliability |
+| Prompt rules and examples | `generate.V1_RULES`, `JSON_FORMAT`, `PLAIN_FORMAT` | Answer style, refusals |
 | `LLM_MODEL` (3B vs 7B, other models) | `.env` | Answer quality vs speed and RAM |
 | `LLM_NUM_CTX`, `ANSWER_RESERVE` | `.env` | How much text fits in the prompt |
 | Eval set | `data/eval/gbi_questions.jsonl` | 20 questions; one question moves a rate by about 6 points |

@@ -14,7 +14,7 @@ from pathlib import Path
 
 from pypdf import PdfReader
 
-from gbi_rag import config
+from gbi_rag import config, textfix
 from gbi_rag.discovery.extract import parse_front_matter
 
 
@@ -140,15 +140,17 @@ CONFLICT_SENTENCE_RE = re.compile(
 )
 
 
-def load_corpus(catalog: Path = config.CATALOG_PATH, sorted_dir: Path = config.SORTED_DIR) -> list[dict]:
+def load_corpus(catalog: Path = config.CATALOG_PATH, sorted_dir: Path = config.SORTED_DIR,
+                clean_text: bool = True) -> list[dict]:
     """Canonical NC docs from the discovery catalog, with their YAML header parsed.
 
     Keeps catalog rows that are canonical, sorted under nc/, Markdown, not READMEs or
     manifests (doc_type "other"), and not an excluded criterion.
 
     Returns:
-        A list of dicts with keys doc_file (original file name), path, header (dict),
-        body (text after the header), raw (whole file text). Sorted by doc_file.
+        A list of dicts with keys doc_file (original file name), path, sorted_path (relative to
+        sorted_dir), header (dict), body (text after the header, repaired by textfix unless
+        clean_text is False), raw (whole file text, never repaired: naive uses it). Sorted by doc_file.
     """
     if not catalog.exists():
         raise FileNotFoundError(f"{catalog} not found. Run discovery first: uv run python -m gbi_rag.discovery")
@@ -161,7 +163,10 @@ def load_corpus(catalog: Path = config.CATALOG_PATH, sorted_dir: Path = config.S
             path = sorted_dir / row["sorted_path"]
             raw = path.read_text()
             header, body = parse_front_matter(raw)
-            docs.append({"doc_file": row["file_name"], "path": path, "header": header, "body": body, "raw": raw})
+            if clean_text:
+                body = textfix.clean(body)
+            docs.append({"doc_file": row["file_name"], "path": path, "sorted_path": row["sorted_path"],
+                         "header": header, "body": body, "raw": raw})
     return sorted(docs, key=lambda d: d["doc_file"])
 
 
@@ -184,6 +189,25 @@ def chunk_caveat(header: dict, text: str) -> str:
     return " ".join(p for p in parts if p)
 
 
+LINKED_DOC_RE = re.compile(r"^- `([^`]+\.md)`", re.MULTILINE)
+
+
+def linked_project_docs(body: str) -> tuple[list[str], list[str]]:
+    """Wake Tech docs the manual's "Wake Tech project examples" section links to.
+
+    Returns:
+        (converted doc file names, names of linked files not converted yet)
+    """
+    m = re.search(r"(?ms)^## Wake Tech project examples\n(.*?)(?=^## |\Z)", body)
+    if not m:
+        return [], []
+    section = m.group(1)
+    converted = LINKED_DOC_RE.findall(section)
+    missing_part = section.split("not converted yet:", 1)[1] if "not converted yet:" in section else ""
+    missing = [line[2:].strip() for line in missing_part.splitlines() if line.startswith("- ")]
+    return converted, missing
+
+
 def doc_metadata(doc: dict) -> dict:
     """Header fields copied onto every chunk. Chroma metadata must be str/int/float/bool."""
     h = doc["header"]
@@ -199,7 +223,11 @@ def doc_metadata(doc: dict) -> dict:
         program="NC",
         program_version="2021",
         doc_file=doc["doc_file"],
+        sorted_path=doc.get("sorted_path", ""),
     )
+    if meta["collection"] == "nc2021-criteria":
+        converted, missing = linked_project_docs(doc["body"])
+        meta.update(linked_docs="; ".join(converted), linked_missing="; ".join(missing))
     return meta
 
 
@@ -331,7 +359,11 @@ def chunk_v1(doc: dict, limit: int = MAX_CHUNK_CHARS) -> list[dict]:
     for n, (section, text, page, q) in enumerate(pieces):
         where = f"Criterion {meta['criterion']} ({meta['assessment_area']})" if meta["criterion"] != "general" \
             else meta["assessment_area"]
-        prefix = f"{meta['title']} | {where} | {section}\n\n"
+        prefix = f"{meta['title']} | {where} | {section}"
+        if q and meta.get("points_available"):
+            # the group total lives in the group's intro; copy it so "how many points is X worth" finds it
+            prefix += f" | credit group {meta['criterion']} total: {meta['points_available']} points"
+        prefix += "\n\n"
         chunks.append({
             **meta,
             "id": f"{doc['doc_file']}#c{n}",

@@ -12,7 +12,6 @@ from gbi_rag.generate import (
     cited_labels,
     fit_to_context,
     label,
-    render_citations,
 )
 from gbi_rag.ingest import chunk_naive, chunk_v1, doc_caveat, pack
 from gbi_rag.retrieve import (
@@ -152,19 +151,13 @@ def test_cited_labels_parses_v1_forms():
                                     "[a.pdf p.100]"]
 
 
-def test_render_citations_replaces_source_numbers():
-    chunks = [{"source_file": "a.pdf", "page": 1}, {"source_file": "b.pdf", "page": 2}]
-    out = render_citations("X [S1]. Y [S1, S2]. Z [S9].", chunks)
-    assert out == "X [a.pdf p.1]. Y [a.pdf p.1] [b.pdf p.2]. Z [S9]."
-
-
-def test_build_prompt_v1_shows_date_origin_and_caveat():
+def test_build_prompt_v1_shows_number_label_date_origin_and_caveat():
     chunks = chunk_v1(evidence_doc())
     prompt = build_prompt_v1("How many widgets?", chunks)
-    assert "[S1] [Widget Log.pdf p.1]" in prompt and "[S2] [Widget Log.pdf p.2]" in prompt
+    assert "[1] Widget Log · 2023-05-01 · p.1" in prompt and "[2] Widget Log · 2023-05-01 · p.2" in prompt
     assert "Date: 2023-05-01 | From: Wake Tech project evidence" in prompt
     assert "CAVEAT:" in prompt
-    assert prompt.rstrip().endswith('add a sentence starting with "Caveat:".')
+    assert prompt.rstrip().endswith("Question: How many widgets?")
 
 
 def test_caveats_for_only_cited_chunks_and_not_refusals():
@@ -174,8 +167,8 @@ def test_caveats_for_only_cited_chunks_and_not_refusals():
 
 
 def test_fit_to_context_drops_lowest_ranked_chunks(monkeypatch):
-    monkeypatch.setattr(config, "LLM_NUM_CTX", 1300)
-    monkeypatch.setattr(config, "ANSWER_RESERVE", 1000)  # budget: 300 tokens = ~900 chars
+    monkeypatch.setattr(config, "LLM_NUM_CTX", 1200)
+    monkeypatch.setattr(config, "ANSWER_RESERVE", 1000)  # budget: 200 tokens = ~600 chars
     chunks = [{"source_file": f"{i}.pdf", "page": 1, "text": "x" * 100} for i in range(5)]
     kept = fit_to_context("sys", "q?", chunks, build_prompt_v1)
     assert 0 < len(kept) < 5

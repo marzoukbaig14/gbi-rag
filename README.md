@@ -22,13 +22,15 @@ uv run streamlit run app/streamlit_app.py   # then open http://localhost:8501
 
 ```
 src/gbi_rag/config.py      settings with defaults, overridable in .env
+src/gbi_rag/textfix.py     repair text garbled by overlapping PDF layers (code rules, no LLM)
 src/gbi_rag/ingest.py      load the sorted corpus; structure-aware v1 chunks and naive 800-char chunks
 src/gbi_rag/index.py       embed chunks locally and store in Chroma (one collection per config)
-src/gbi_rag/retrieve.py    similarity search plus v1 metadata boosts; criteria list for the UI picker
-src/gbi_rag/generate.py    grounded prompt, context budget, Ollama call, citations, caveats, ask(), CLI
+src/gbi_rag/retrieve.py    embedding search (optional BM25 hybrid), boosts, per-doc cap, path filter; criteria list for the UI
+src/gbi_rag/present.py     source labels, snippets and linked project docs for the app
+src/gbi_rag/generate.py    grounded prompt, context budget, Ollama call (JSON or text), answer validation, ask(), CLI
 src/gbi_rag/eval.py        run the GBI test questions, score, and report naive vs v1
 src/gbi_rag/discovery/     unzip, inventory, dedupe, tag (local Qwen), and sort a new batch of GBI docs
-app/streamlit_app.py       Streamlit chat UI with a criterion picker and caveat warnings
+app/streamlit_app.py       Streamlit chat UI: free chat, optional question focus, sources with snippets and Open doc
 scripts/setup.sh           setup for Mac and Linux
 scripts/setup.ps1          setup for Windows
 scripts/run_smoke.py       ask every eval question and print answers and citations
@@ -60,15 +62,15 @@ It unzips everything (including nested zips), inventories and extracts every fil
 
 Two configs run over the same corpus, embeddings and LLM ([ADR 0004](docs/adr/0004-v1-ingest-and-eval.md)):
 
-- **`v1`** (default): one chunk per manual question or evidence section, header metadata on every chunk, boosts for named criteria, dated sources, caveats.
+- **`v1`** (default, v1.1 since [ADR 0005](docs/adr/0005-v1-1-polish.md)): garbled PDF headings repaired at ingest, one chunk per manual question or evidence section, header metadata on every chunk, embedding search with metadata boosts and a per-document cap (BM25 hybrid search is optional, `HYBRID=true`), JSON answers whose citations and caveats are checked in code.
 - **`naive`**: the v0 baseline, 800-character windows and plain top-5.
 
 `PIPELINE` in `.env` picks the one the app and CLI use. To measure them:
 
 ```bash
 uv run python -m gbi_rag.eval --config naive
-uv run python -m gbi_rag.eval --config v1
-uv run python -m gbi_rag.eval report        # after grading into data/eval/grades.csv
+uv run python -m gbi_rag.eval --config v1.1      # also v1.1-nostruct, v1.1+hybrid, v1.1+hybrid-nostruct
+uv run python -m gbi_rag.eval report             # after grading into data/eval/grades.csv
 ```
 
 Results stay in `data/eval/` (NDA). Details: [docs/setup.md](docs/setup.md#evaluation).
@@ -76,4 +78,4 @@ Results stay in `data/eval/` (NDA). Details: [docs/setup.md](docs/setup.md#evalu
 ## Learn more
 
 - [docs/how-it-works.md](docs/how-it-works.md): how the pipeline works and why it's built this way
-- [docs/adr/](docs/adr/): recorded decisions ([0001 RAG stack](docs/adr/0001-rag-stack.md), [0002 local LLM](docs/adr/0002-local-llm.md), [0003 discovery pipeline](docs/adr/0003-discovery-pipeline.md), [0004 v1 ingest and eval](docs/adr/0004-v1-ingest-and-eval.md))
+- [docs/adr/](docs/adr/): recorded decisions ([0001 RAG stack](docs/adr/0001-rag-stack.md), [0002 local LLM](docs/adr/0002-local-llm.md), [0003 discovery pipeline](docs/adr/0003-discovery-pipeline.md), [0004 v1 ingest and eval](docs/adr/0004-v1-ingest-and-eval.md), [0005 v1.1 polish](docs/adr/0005-v1-1-polish.md))

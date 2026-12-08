@@ -1,11 +1,11 @@
 """Evaluate a pipeline config on the GBI test questions, and report graded results.
 
 Usage:
-    uv run python -m gbi_rag.eval --config v1       # run one config -> data/eval/runs/v1-<timestamp>/
-    uv run python -m gbi_rag.eval --config naive
+    uv run python -m gbi_rag.eval --config v1.1     # run one config -> data/eval/runs/v1.1-<timestamp>/
+    uv run python -m gbi_rag.eval --config naive    # also: v1.1-nostruct, v1.1+hybrid, v1.1+hybrid-nostruct
     uv run python -m gbi_rag.eval report            # data/eval/results.md + chart from latest runs + grades.csv
 
-Question content lives in data/eval/ (gitignored): gbi_questions.jsonl, grades.csv, runs/. See ADR 0004.
+Question content lives in data/eval/ (gitignored): gbi_questions.jsonl, grades.csv, runs/. See ADR 0004, 0005.
 """
 
 import argparse
@@ -13,12 +13,14 @@ import csv
 import json
 import math
 import statistics
+from collections import Counter
 import sys
 from datetime import datetime
 from pathlib import Path
 
 from gbi_rag import config
-from gbi_rag.generate import REFUSAL, LLMNotReadyError, ask, label
+from gbi_rag.generate import LLMNotReadyError, answer_words, ask, label
+from gbi_rag.present import display_label
 from gbi_rag.retrieve import IndexNotReadyError
 
 QUESTIONS = config.EVAL_DIR / "gbi_questions.jsonl"
@@ -26,8 +28,21 @@ RUNS = config.EVAL_DIR / "runs"
 GRADES = config.EVAL_DIR / "grades.csv"
 ANALYSIS = config.EVAL_DIR / "analysis.md"
 RESULTS = config.EVAL_DIR / "results.md"
-CHART = config.EVAL_DIR / "naive-vs-v1.png"
+CHART = config.EVAL_DIR / "eval-configs.png"
 WARMUP = "What is Green Globes?"
+DEV_QUESTIONS = config.EVAL_DIR / "dev_questions.jsonl"
+# Config name -> (pipeline, config overrides). Run folders are named <config>-<timestamp>.
+# Overrides are explicit (not relative to the defaults), so a run's name always means the same settings.
+VARIANTS = {
+    "naive": ("naive", {}),
+    "v1.1": ("v1", {"HYBRID": False, "STRUCTURED": True}),
+    "v1.1-nostruct": ("v1", {"HYBRID": False, "STRUCTURED": False}),
+    "v1.1+hybrid": ("v1", {"HYBRID": True, "STRUCTURED": True}),
+    "v1.1+hybrid-nostruct": ("v1", {"HYBRID": True, "STRUCTURED": False}),
+}
+# Configs in the report, in order. "v1.0" is the ADR 0004 run (folder v1-<timestamp>), kept for comparison.
+REPORTED = ["naive", "v1.0", "v1.1+hybrid", "v1.1+hybrid-nostruct", "v1.1-nostruct", "v1.1"]
+RUN_PREFIX = {"v1.0": "v1"}
 GRADE_FIELDS = ["config", "id", "correctness", "citation_ok", "caveat_ok", "abstain_ok", "reason"]
 
 
@@ -55,13 +70,18 @@ def score_retrieval(item: dict, retrieved: list[dict]) -> dict:
 
 def run_one(item: dict, pipeline: str, k: int) -> dict:
     result = ask(item["question"], k=k, pipeline=pipeline)
-    retrieved_labels = {label(c) for c in result["sources"]}
+    sent_labels = {label(c) for c in result["used"]}
     return {
         **{f: item[f] for f in ("id", "source", "question", "expected_answer", "expected_docs", "caveat", "answerable")},
         "answer": result["answer"],
-        "refused": result["answer"].strip() == REFUSAL,
+        "raw_answer": result["raw_answer"],
+        "status": result["status"],
+        "mode": result["mode"],
+        "refused": result["status"] != "answered",
+        "words": result["words"],
         "cited": result["cited"],
-        "cited_unknown": [c for c in result["cited"] if c not in retrieved_labels],
+        "cited_sources": [display_label(c) for c in result["sources"]] if pipeline != "naive" else result["cited"],
+        "cited_unknown": [c for c in result["cited"] if c not in sent_labels],
         "caveats_shown": result["caveats"],
         "latency_s": result["latency_s"],
         "prompt_tokens": result["prompt_tokens"],
@@ -81,6 +101,7 @@ def metrics(rows: list[dict]) -> dict:
     out_of_scope = [r for r in rows if not r["answerable"]]
     lat = [r["latency_s"] for r in rows]
     tokens = [r["prompt_tokens"] for r in rows if r["prompt_tokens"]]
+    words = [r["words"] if "words" in r else answer_words(r.get("answer", "")) for r in rows if not r["refused"]]
     return {
         "questions": len(rows),
         "hit_at_5": sum(r["hit"] for r in answerable) / len(answerable),
@@ -92,6 +113,9 @@ def metrics(rows: list[dict]) -> dict:
         "refused_answerable": sum(r["refused"] for r in answerable),
         "refused_out_of_scope": sum(r["refused"] for r in out_of_scope),
         "answers_with_unknown_citation": sum(bool(r["cited_unknown"]) for r in rows),
+        "words_median": statistics.median(words) if words else None,
+        "words_max": max(words) if words else None,
+        "modes": dict(sorted(Counter(r.get("mode", "text") for r in rows).items())),
     }
 
 
@@ -101,8 +125,9 @@ def write_answers_md(rows: list[dict], path: Path) -> None:
     for r in rows:
         lines += [f"## {r['id']}: {r['question']}", "", f"**Expected:** {r['expected_answer']}",
                   f"**Expected docs:** {', '.join(r['expected_docs']) or '(none: out of scope)'}", "",
+                  f"**Status:** {r.get('status', '-')} · mode {r.get('mode', '-')} · {r.get('words', '-')} words", "",
                   "**Answer:**", "", r["answer"], "",
-                  f"**Cited:** {', '.join(r['cited']) or '(none)'}  ",
+                  f"**Cited:** {' | '.join(r.get('cited_sources') or r['cited']) or '(none)'}  ",
                   f"**Cited but not retrieved:** {', '.join(r['cited_unknown']) or '-'}  ",
                   f"**Caveats shown:** {' | '.join(r['caveats_shown']) or '-'}  ",
                   f"**hit@5:** {r['hit']} · first hit rank {r['first_hit_rank']} · {r['latency_s']} s · "
@@ -115,21 +140,34 @@ def write_answers_md(rows: list[dict], path: Path) -> None:
     path.write_text("\n".join(lines))
 
 
-def run(pipeline: str, k: int = config.TOP_K) -> Path:
-    items = load_questions()
-    out_dir = RUNS / f"{pipeline}-{datetime.now():%Y%m%d-%H%M%S}"
-    out_dir.mkdir(parents=True)
-    ask(WARMUP, k=k, pipeline=pipeline)  # load the embedder and the LLM so latency is per question
-    rows = []
-    for i, item in enumerate(items, 1):
-        row = run_one(item, pipeline, k)
-        rows.append(row)
-        print(f"[{i}/{len(items)}] {item['id']:4} hit={row['hit']!s:5} refused={row['refused']!s:5} "
-              f"{row['latency_s']:5.1f}s {row['prompt_tokens']} tok", flush=True)
-    with open(out_dir / "results.jsonl", "w") as f:
-        for row in rows:
-            f.write(json.dumps(row) + "\n")
-    m = {"config": pipeline, "k": k, "model": config.LLM_MODEL, **metrics(rows)}
+def run(variant: str, k: int = config.TOP_K, questions: Path = QUESTIONS) -> Path:
+    """Run every question through one config. The config's overrides apply only during the run."""
+    pipeline, overrides = VARIANTS[variant]
+    saved = {key: getattr(config, key) for key in overrides}
+    for key, value in overrides.items():
+        setattr(config, key, value)
+    try:
+        items = load_questions(questions)
+        out_dir = RUNS / f"{variant}{'-dev' if questions != QUESTIONS else ''}-{datetime.now():%Y%m%d-%H%M%S}"
+        out_dir.mkdir(parents=True)
+        ask(WARMUP, k=k, pipeline=pipeline)  # load the embedder and the LLM so latency is per question
+        rows = []
+        for i, item in enumerate(items, 1):
+            item = {"source": "dev", "expected_answer": "", "expected_docs": [], "required_docs": [], "caveat": "",
+                    "answerable": True, **item}
+            row = run_one(item, pipeline, k)
+            rows.append(row)
+            print(f"[{i}/{len(items)}] {item['id']:4} hit={row['hit']!s:5} {row['status']:11} {row['mode']:10} "
+                  f"{row['latency_s']:5.1f}s {row['prompt_tokens']} tok {row['words']} w", flush=True)
+        with open(out_dir / "results.jsonl", "w") as f:
+            for row in rows:
+                f.write(json.dumps(row) + "\n")
+        m = {"config": variant, "pipeline": pipeline, "k": k, "model": config.LLM_MODEL,
+             "temperature": config.LLM_TEMPERATURE, "hybrid": config.HYBRID, "structured": config.STRUCTURED,
+             **(metrics(rows) if questions == QUESTIONS else {})}
+    finally:
+        for key, value in saved.items():
+            setattr(config, key, value)
     (out_dir / "metrics.json").write_text(json.dumps(m, indent=2))
     write_answers_md(rows, out_dir / "answers.md")
     print(json.dumps(m, indent=2))
@@ -140,10 +178,11 @@ def run(pipeline: str, k: int = config.TOP_K) -> Path:
 # --- report ---
 
 
-def latest_run(pipeline: str) -> Path:
-    runs = sorted(RUNS.glob(f"{pipeline}-*"))
+def latest_run(variant: str) -> Path:
+    prefix = RUN_PREFIX.get(variant, variant)
+    runs = sorted(RUNS.glob(f"{prefix}-[0-9]*"))
     if not runs:
-        raise FileNotFoundError(f"No {pipeline} run in {RUNS}. Run: uv run python -m gbi_rag.eval --config {pipeline}")
+        raise FileNotFoundError(f"No {variant} run in {RUNS}. Run: uv run python -m gbi_rag.eval --config {variant}")
     return runs[-1]
 
 
@@ -158,9 +197,9 @@ def _yes(value: str) -> bool | None:
     return {"1": True, "yes": True, "true": True, "0": False, "no": False, "false": False}.get(value.strip().lower())
 
 
-def summarize(rows: list[dict], grades: dict, pipeline: str, m: dict) -> dict:
+def summarize(rows: list[dict], grades: dict, variant: str, m: dict) -> dict:
     """Automatic metrics plus graded ones, as fractions (None when nothing applies)."""
-    g = [grades[(pipeline, r["id"])] for r in rows if (pipeline, r["id"]) in grades]
+    g = [grades[(variant, r["id"])] for r in rows if (variant, r["id"]) in grades]
     ans = [x for x in g if x["id"].startswith("Q")]
 
     def rate(xs, field):
@@ -168,14 +207,18 @@ def summarize(rows: list[dict], grades: dict, pipeline: str, m: dict) -> dict:
         return sum(vals) / len(vals) if vals else None
 
     correctness = [int(x["correctness"]) for x in ans if x["correctness"].strip()]
+    # recomputed from the answer so every run (including v1.0) is counted the same way
+    words = [answer_words(r["answer"]) for r in rows if r["answerable"] and not r.get("refused")]
     return {
         "hit_at_5": m["hit_at_5"],
+        "all_required_at_5": m["all_required_at_5"],
         "right": sum(c == 2 for c in correctness) / len(correctness) if correctness else None,
         "right_or_partial": sum(c >= 1 for c in correctness) / len(correctness) if correctness else None,
         "correctness_mean": sum(correctness) / len(correctness) if correctness else None,
         "citation_ok": rate(ans, "citation_ok"),
         "caveat_ok": rate([x for x in ans if x["id"] in ("Q10", "Q11", "Q12")], "caveat_ok"),
         "abstain_ok": rate([x for x in g if x["id"].startswith("X")], "abstain_ok"),
+        "words_median": statistics.median(words) if words else None,
         "latency_median_s": m["latency_median_s"],
         "latency_p90_s": m["latency_p90_s"],
         "prompt_tokens_max": m["prompt_tokens_max"],
@@ -186,8 +229,16 @@ def _pct(x) -> str:
     return "-" if x is None else f"{100 * x:.0f}%"
 
 
+def _num(x, fmt="{:.2f}") -> str:
+    return "-" if x is None else fmt.format(x)
+
+
+# Validated categorical palette slots 1-6, in fixed order, never cycled (dataviz validator: adjacent CVD and normal-vision pass).
+COLORS = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17"]
+
+
 def write_chart(summaries: dict[str, dict], path: Path) -> None:
-    """Grouped bars, naive vs v1, on the quality metrics (all 0-100%)."""
+    """Grouped bars, one per config, on the quality metrics (all 0-100%)."""
     import matplotlib
 
     matplotlib.use("Agg")
@@ -196,86 +247,115 @@ def write_chart(summaries: dict[str, dict], path: Path) -> None:
     metrics_shown = [("hit_at_5", "Retrieval\nhit@5"), ("right", "Answer fully\nright"),
                      ("citation_ok", "Citation\nsupports answer"), ("caveat_ok", "Caveat flagged\n(Q10-Q12)"),
                      ("abstain_ok", "Declined\nout-of-scope")]
-    colors = {"naive": "#257de0", "v1": "#f47230"}  # validated categorical slots 1-2
-    fig, ax = plt.subplots(figsize=(10, 5.2), dpi=200)
-    width = 0.38
+    names = list(summaries)
+    if len(names) > len(COLORS):
+        raise ValueError(f"{len(names)} configs but {len(COLORS)} validated colors; chart fewer configs")
+    fig, ax = plt.subplots(figsize=(12, 5.6), dpi=200)
+    width = 0.8 / len(names)
     xs = range(len(metrics_shown))
-    for j, (pipeline, color) in enumerate(colors.items()):
-        vals = [100 * (summaries[pipeline][key] or 0) for key, _ in metrics_shown]
-        bars = ax.bar([x + (j - 0.5) * width for x in xs], vals, width, label=pipeline, color=color,
+    for j, name in enumerate(names):
+        vals = [100 * (summaries[name][key] or 0) for key, _ in metrics_shown]
+        offset = (j - (len(names) - 1) / 2) * width
+        bars = ax.bar([x + offset for x in xs], vals, width, label=name, color=COLORS[j],
                       edgecolor="white", linewidth=2)  # 2px surface gap between adjacent bars
         for b, v in zip(bars, vals):
-            ax.text(b.get_x() + b.get_width() / 2, v + 1.5, f"{v:.0f}%", ha="center", va="bottom", fontsize=9,
+            ax.text(b.get_x() + b.get_width() / 2, v + 1.2, f"{v:.0f}", ha="center", va="bottom", fontsize=7.5,
                     color="#1f2933")
-    ax.set_xticks(list(xs), [name for _, name in metrics_shown], fontsize=10)
-    ax.set_ylim(0, 112)
+    ax.set_xticks(list(xs), [label for _, label in metrics_shown], fontsize=10)
+    ax.set_ylim(0, 118)
     ax.set_yticks([0, 25, 50, 75, 100], ["0%", "25%", "50%", "75%", "100%"], fontsize=9)
     ax.spines[["top", "right"]].set_visible(False)
     ax.grid(axis="y", color="#ececec", linewidth=0.8)
     ax.set_axisbelow(True)
-    ax.legend(frameon=False, loc="upper right", ncols=2, fontsize=10)
-    ax.set_title("gbi-rag: naive baseline vs v1 (16 GBI test questions + 4 out-of-scope)", fontsize=12,
-                 loc="left", color="#1f2933")
+    ax.legend(frameon=False, loc="upper center", ncols=len(names), fontsize=9.5, bbox_to_anchor=(0.5, 1.02))
+    ax.set_title("gbi-rag configs on 16 GBI test questions + 4 out-of-scope (%)", fontsize=12, loc="left",
+                 color="#1f2933", pad=22)
     fig.text(0.01, 0.01, f"Same corpus, embeddings ({config.EMBED_MODEL}) and LLM ({config.LLM_MODEL}). "
-             "Graded by reading each answer.", fontsize=8, color="#52606d")
+             "Graded by reading each answer. v1.0 = ADR 0004 run; v1.1 = ADR 0005.", fontsize=8, color="#52606d")
     fig.tight_layout(rect=(0, 0.03, 1, 1))
     fig.savefig(path)
     plt.close(fig)
 
 
-def report() -> Path:
+ROWS = [
+    ("Retrieval hit@5 (expected doc in top 5, 16 Qs)", "hit_at_5", _pct),
+    ("All required docs in top 5 (16 Qs)", "all_required_at_5", _pct),
+    ("Answer fully right (16 Qs)", "right", _pct),
+    ("Right or partly right (16 Qs)", "right_or_partial", _pct),
+    ("Mean correctness (0-2)", "correctness_mean", _num),
+    ("Citation supports the answer (16 Qs)", "citation_ok", _pct),
+    ("Caveat flagged in answer or app warning (Q10-Q12)", "caveat_ok", _pct),
+    ("Declined out-of-scope (4 Qs)", "abstain_ok", _pct),
+    ("Answer length, median words (answered Qs)", "words_median", lambda x: _num(x, "{:.0f}")),
+    ("Latency median (s)", "latency_median_s", lambda x: _num(x, "{}")),
+    ("Latency p90 (s)", "latency_p90_s", lambda x: _num(x, "{}")),
+    ("Max prompt tokens (of 8192)", "prompt_tokens_max", lambda x: _num(x, "{}")),
+]
+
+
+def report(configs: list[str] = REPORTED) -> Path:
     grades = load_grades()
-    runs, rows, summaries = {}, {}, {}
-    for pipeline in config.PIPELINES:
-        runs[pipeline] = latest_run(pipeline)
-        rows[pipeline] = [json.loads(x) for x in (runs[pipeline] / "results.jsonl").read_text().splitlines()]
-        m = json.loads((runs[pipeline] / "metrics.json").read_text())
-        summaries[pipeline] = summarize(rows[pipeline], grades, pipeline, m)
-    s = summaries
+    runs, rows, summaries, metas = {}, {}, {}, {}
+    for name in configs:
+        runs[name] = latest_run(name)
+        rows[name] = [json.loads(x) for x in (runs[name] / "results.jsonl").read_text().splitlines()]
+        metas[name] = json.loads((runs[name] / "metrics.json").read_text())
+        summaries[name] = summarize(rows[name], grades, name, metas[name])
+    header = "| Metric | " + " | ".join(configs) + " |"
     lines = [
-        "# gbi-rag evaluation: naive vs v1", "",
-        f"Generated by `uv run python -m gbi_rag.eval report` on {datetime.now():%Y-%m-%d %H:%M}. "
-        f"Runs: `{runs['naive'].name}`, `{runs['v1'].name}`. NDA: keep in `data/`.", "",
-        f"Same corpus (98 docs), embeddings (`{config.EMBED_MODEL}`), LLM (`{config.LLM_MODEL}`, "
-        f"num_ctx {config.LLM_NUM_CTX}) and top-k ({config.TOP_K}). 16 GBI test questions plus 4 out-of-scope "
-        "questions of ours. Answers graded by reading each one against the expected answer and the retrieved chunks.",
-        "", f"![naive vs v1]({CHART.name})", "",
-        "## Headline", "",
-        "| Metric | naive | v1 |", "|---|---|---|",
-        f"| Retrieval hit@5 (expected doc in top 5, 16 Qs) | {_pct(s['naive']['hit_at_5'])} | {_pct(s['v1']['hit_at_5'])} |",
-        f"| Answer fully right (16 Qs) | {_pct(s['naive']['right'])} | {_pct(s['v1']['right'])} |",
-        f"| Right or partly right (16 Qs) | {_pct(s['naive']['right_or_partial'])} | {_pct(s['v1']['right_or_partial'])} |",
-        f"| Mean correctness (0-2) | {s['naive']['correctness_mean']:.2f} | {s['v1']['correctness_mean']:.2f} |",
-        f"| Citation supports the answer (16 Qs) | {_pct(s['naive']['citation_ok'])} | {_pct(s['v1']['citation_ok'])} |",
-        f"| Caveat flagged (Q10 expiry, Q11 dates, Q12 conflict) | {_pct(s['naive']['caveat_ok'])} | {_pct(s['v1']['caveat_ok'])} |",
-        f"| Declined out-of-scope (4 Qs) | {_pct(s['naive']['abstain_ok'])} | {_pct(s['v1']['abstain_ok'])} |",
-        f"| Latency median / p90 (s) | {s['naive']['latency_median_s']} / {s['naive']['latency_p90_s']} | "
-        f"{s['v1']['latency_median_s']} / {s['v1']['latency_p90_s']} |",
-        f"| Max prompt tokens (of {config.LLM_NUM_CTX}) | {s['naive']['prompt_tokens_max']} | {s['v1']['prompt_tokens_max']} |",
-        "", "## Per question", "",
-        "| Q | Question | naive hit | naive grade | v1 hit | v1 grade | v1 reason |", "|---|---|---|---|---|---|---|",
+        "# gbi-rag evaluation", "",
+        f"Generated by `uv run python -m gbi_rag.eval report` on {datetime.now():%Y-%m-%d %H:%M}. NDA: keep in `data/`.",
+        "", "Runs: " + ", ".join(f"{n} `{runs[n].name}`" for n in configs) + ".", "",
+        f"Same corpus (98 docs), embeddings (`{config.EMBED_MODEL}`), LLM (`{config.LLM_MODEL}`, num_ctx "
+        f"{config.LLM_NUM_CTX}) and top-k ({config.TOP_K}). 16 GBI test questions plus 4 out-of-scope questions of "
+        "ours. Answers graded by reading each one against the expected answer and the retrieved chunks.", "",
+        "| Config | What it is |", "|---|---|",
+        "| naive | v0 baseline: 800-char windows, cosine top-5, v0 prompt |",
+        "| v1.0 | ADR 0004: structure-aware chunks, boosts, `[S#]` citations (temperature 0.1) |",
+        "| v1.1+hybrid | ADR 0005 with hybrid BM25 + embedding search (RRF), JSON answers |",
+        "| v1.1+hybrid-nostruct | ADR 0005 with hybrid search and plain-text answers |",
+        "| v1.1-nostruct | ADR 0005 default retrieval with plain-text answers instead of JSON |",
+        "| v1.1 | ADR 0005 default: text fixes, group totals, embeddings + boosts, per-doc cap, path filter, "
+        "JSON answers validated in code, temperature 0 |",
+        "", f"![configs]({CHART.name})", "", "## Headline", "", header, "|---" * (len(configs) + 1) + "|",
     ]
-    by_id = {p: {r["id"]: r for r in rows[p]} for p in rows}
-    for qid in by_id["v1"]:
+    for title, key, fmt in ROWS:
+        lines.append(f"| {title} | " + " | ".join(fmt(summaries[n][key]) for n in configs) + " |")
+    lines += ["", "## Per question", "", "Grades: correctness 2 right, 1 partial, 0 wrong; for X questions "
+              "`declined`/`answered`. ✓/✗ = expected doc in the top 5. cite✗ = no cited source supports the answer. "
+              "caveat✗ = expiry/dates/conflict not flagged.", "",
+              "| Q | Question | " + " | ".join(configs) + f" | {configs[-1]} reason |",
+              "|---" * (len(configs) + 3) + "|"]
+    by_id = {n: {r["id"]: r for r in rows[n]} for n in configs}
+    for qid in by_id[configs[-1]]:
         cells = []
-        for p in config.PIPELINES:
-            r, gr = by_id[p][qid], grades.get((p, qid), {})
-            grade = gr.get("correctness", "") if qid.startswith("Q") else ("declined" if _yes(gr.get("abstain_ok", "")) else "answered")
-            flags = "".join(f" {name}" for name, field in (("cite✗", "citation_ok"), ("caveat✗", "caveat_ok"))
+        for n in configs:
+            r, gr = by_id[n].get(qid), grades.get((n, qid), {})
+            if r is None:
+                cells.append("-")
+                continue
+            grade = gr.get("correctness", "") if qid.startswith("Q") else (
+                "declined" if _yes(gr.get("abstain_ok", "")) else "answered")
+            flags = "".join(f" {flag}" for flag, field in (("cite✗", "citation_ok"), ("caveat✗", "caveat_ok"))
                             if _yes(gr.get(field, "")) is False)
-            cells += ["-" if r["hit"] is None else ("✓" if r["hit"] else "✗"), f"{grade}{flags}"]
-        question = by_id["v1"][qid]["question"].replace("|", "/")
-        lines.append(f"| {qid} | {question} | {cells[0]} | {cells[1]} | {cells[2]} | {cells[3]} | "
-                     f"{grades.get(('v1', qid), {}).get('reason', '').replace('|', '/')} |")
-    lines += ["", "Grades: correctness 2 right, 1 partial, 0 wrong. ✓/✗ = expected doc in the top 5. "
-              "cite✗ = no cited chunk supports the answer. caveat✗ = expiry/dates/conflict not flagged.", ""]
-    lines += ["## Failures and why", ""]
-    for p in config.PIPELINES:
-        bad = [gr for (cfg, _), gr in sorted(grades.items()) if cfg == p and (
+            hit = "" if r["hit"] is None else ("✓ " if r["hit"] else "✗ ")
+            cells.append(f"{hit}{grade}{flags}")
+        question = by_id[configs[-1]][qid]["question"].replace("|", "/")
+        reason = grades.get((configs[-1], qid), {}).get("reason", "").replace("|", "/")
+        lines.append(f"| {qid} | {question} | " + " | ".join(cells) + f" | {reason} |")
+    lines += ["", "## Failures and why", ""]
+    for n in configs:
+        bad = [gr for (cfg, _), gr in sorted(grades.items()) if cfg == n and (
             (gr["id"].startswith("Q") and gr["correctness"].strip() != "2") or _yes(gr.get("abstain_ok", "")) is False
             or _yes(gr.get("caveat_ok", "")) is False or _yes(gr.get("citation_ok", "")) is False)]
-        lines.append(f"**{p}** ({len(bad)}):")
+        lines.append(f"**{n}** ({len(bad)}):")
         lines += [f"- {gr['id']}: {gr['reason']}" for gr in bad] or ["- none"]
+        lines.append("")
+    if DEV_QUESTIONS.exists():
+        lines += ["## Dev questions used for tuning", "",
+                  "Written by us, not from the test set. Prompt wording and the evidence threshold were tuned on "
+                  "these only.", ""]
+        lines += [f"- {d['id']}: {d['question']}" for d in load_questions(DEV_QUESTIONS)]
         lines.append("")
     if ANALYSIS.exists():
         lines += [ANALYSIS.read_text().strip(), ""]
@@ -288,14 +368,15 @@ def report() -> Path:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m gbi_rag.eval", description=__doc__.splitlines()[0])
     parser.add_argument("command", nargs="?", choices=["run", "report"], default="run")
-    parser.add_argument("--config", choices=config.PIPELINES, default=config.PIPELINE)
+    parser.add_argument("--config", choices=list(VARIANTS), default="v1.1")
     parser.add_argument("--k", type=int, default=config.TOP_K)
+    parser.add_argument("--dev", action="store_true", help="run the dev questions (tuning only) instead of the test set")
     args = parser.parse_args(argv)
     try:
         if args.command == "report":
             report()
         else:
-            run(args.config, args.k)
+            run(args.config, args.k, DEV_QUESTIONS if args.dev else QUESTIONS)
     except (FileNotFoundError, IndexNotReadyError, LLMNotReadyError) as e:
         print(f"Error: {e}", file=sys.stderr)
         return 1
