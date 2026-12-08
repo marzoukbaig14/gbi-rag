@@ -31,6 +31,7 @@ src/gbi_rag/questionnaire.py  the NC 2021 questionnaire parsed from the manual: 
 src/gbi_rag/workspace.py   workspace projects (JSON in data/projects/), progress, CSV and Markdown export
 src/gbi_rag/conversation.py   follow-up query rewriting and questions about the whole questionnaire
 src/gbi_rag/evidence.py    evidence pre-check: read an upload in memory, compare it with a question, validate quotes
+src/gbi_rag/demo.py        the Wake Tech demo project, built at runtime from data/reference/demo_prefill.json
 src/gbi_rag/generate.py    grounded prompt, context budget, Ollama call (JSON or text), answer validation, ask(), CLI
 src/gbi_rag/eval.py        run the GBI test questions, score, and report naive vs v1
 src/gbi_rag/discovery/     unzip, inventory, dedupe, tag (local Qwen), and sort a new batch of GBI docs

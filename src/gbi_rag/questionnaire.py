@@ -208,6 +208,15 @@ def _bullet_options(body: list[str]) -> list[Option]:
     return opts
 
 
+def clean_question_text(text: str) -> str:
+    """Question text without the option bullets and scoring line the conversion left in it."""
+    text = PRIVATE_USE_RE.sub("", text)
+    text = re.split(r"\bScoring:", text)[0]
+    text = re.sub(r"•\s*[^•]{1,80}?\(\d+\s*points?\)", " ", text)
+    text = re.sub(r"•\s*N/A\b", " ", text)
+    return re.sub(r"\s+", " ", text).strip(" •")
+
+
 def _front_matter(text: str) -> tuple[dict, str]:
     if not text.startswith("---"):
         return {}, text
@@ -330,7 +339,7 @@ def parse_doc(text: str, doc_file: str = "") -> Group | None:
             own_condition = (m.group(1).rstrip("."), re.sub(r"[\s|]+", " ", m.group(2)).strip()) if m else None
         parts = _section_parts(sec["lines"])
         q_text = listed.get(num) or " ".join(x for x in parts["text"] if x).strip()
-        q_text = re.sub(r"\s+", " ", PRIVATE_USE_RE.sub("", q_text)).strip()
+        q_text = clean_question_text(q_text)
         options = parse_scoring(parts["scoring"]) if parts["scoring"] else []
         options = [o for o in options if o.label]
         if points and any(o.max > points or o.points > o.max for o in options):

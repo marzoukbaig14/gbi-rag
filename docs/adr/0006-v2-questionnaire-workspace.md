@@ -132,11 +132,29 @@ The score is labeled **"Estimate, not an official rating."** An assessor's revie
 - The workspace depends on the converted text. Parse gaps are visible, and `python -m gbi_rag.questionnaire` reports them, but a few questions may show wrong options until the source text is fixed.
 - New modules: `questionnaire`, `workspace`, `conversation`, `evidence`, `demo`. No new dependencies.
 - Follow-ups add one LLM call (about 1 s) for context-dependent messages only.
+- The evidence pre-check judges whether a document is the right kind and addresses the question. It does not count items or check thresholds, so a log that covers the topic but has a gap inside it can still read "looks complete". The badge text and the note say "pre-check only" for that reason.
 - New evals: follow-up conversations, evidence cases, and unit tests of the scoring math. The main eval is re-run for the prompt change.
 
 ## Demo pre-fill
 
-(Filled in with P4.)
+Only answers a Wake Tech document states outright are pre-filled. The values and the quoted reasons are in `data/reference/demo_prefill.json`, and each build writes `data/reports/demo-prefill.md`. Both stay in `data/`.
+
+| Question | What is pre-filled | Why |
+|---|---|---|
+| 1.3.1 | path choice | The June 2023 OAC deck's outstanding documentation names this path's question, and the deck includes a document for that path |
+| 1.5.1 | path choice | The June deck's outstanding documentation names this path's commissioning documents |
+| 3.3.1.3 | path choice | The June deck's on-site verification names this path, and the building type rules out the other two |
+| 3.4.1.2 | path choice | The June deck's on-site verification names this path's PV check |
+| 5.2.1.1 | count range | The June deck's materials tracking status gives the count and the points. A newer tracking log lists more products. The conflict is noted on the answer, and the deck's figure is used because it states the scored outcome |
+| 5.2.1.2 | count range | The June deck gives the count at the maximum, and the newer log's count is in the same top range |
+| 5.6.1.4 | percentage range | The construction waste report in the June deck gives the recycled share |
+
+**Not pre-filled:**
+- The flooring VOC question (6.2.1.3). Its compliance log shows two products without a compliance check, so the answer isn't clear. The log is attached instead, for the team to review. The pre-check rates it "looks complete", because its requirements are the recommended document and the question, not a product-by-product compliance count; that limit is noted under Consequences.
+- Items the deck lists as "to confirm" or "may lose points".
+- Everything with no Wake Tech document.
+
+**Evidence:** the 23 converted Wake Tech docs the manual links to are attached to the question their file name starts with, or to its nearest scored parent. They show as "attached" until **Check** runs the pre-check on them.
 
 ## Results
 
