@@ -16,7 +16,8 @@ from gbi_rag import workspace as ws
 NOT_CHOSEN = "(not chosen)"
 NEW = "➕ New project"
 STATUS_ICON = {"answered": "✅", "N/A": "➖", "unanswered": "⬜"}
-EVIDENCE_ICON = {"looks complete": "🟢", "has gaps": "🟡", "doesn't match this question": "🔴", "attached": "📎"}
+EVIDENCE_ICON = {"looks complete": "🟢", "has gaps": "🟡", "doesn't match this question": "🔴", "attached": "📎",
+                 "couldn't check": "⚪"}
 
 
 @st.cache_resource(show_spinner="Reading the NC 2021 questionnaire from the manual...")

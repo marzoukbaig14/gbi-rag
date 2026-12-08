@@ -30,6 +30,7 @@ src/gbi_rag/present.py     source labels, snippets and linked project docs for t
 src/gbi_rag/questionnaire.py  the NC 2021 questionnaire parsed from the manual: options, paths, visibility, score estimate
 src/gbi_rag/workspace.py   workspace projects (JSON in data/projects/), progress, CSV and Markdown export
 src/gbi_rag/conversation.py   follow-up query rewriting and questions about the whole questionnaire
+src/gbi_rag/evidence.py    evidence pre-check: read an upload in memory, compare it with a question, validate quotes
 src/gbi_rag/generate.py    grounded prompt, context budget, Ollama call (JSON or text), answer validation, ask(), CLI
 src/gbi_rag/eval.py        run the GBI test questions, score, and report naive vs v1
 src/gbi_rag/discovery/     unzip, inventory, dedupe, tag (local Qwen), and sort a new batch of GBI docs
@@ -37,6 +38,7 @@ app/streamlit_app.py       Streamlit app entry: Workspace (default) and Ask page
 app/workspace_page.py      mock NC 2021 questionnaire: project setup, answers, live score estimate, assistant panel
 app/ask_page.py            free chat with optional question focus
 app/ui.py                  shared pieces: compact source links, source dialog, assistant chat
+app/evidence_ui.py         Attach evidence in the workspace question card
 scripts/setup.sh           setup for Mac and Linux
 scripts/setup.ps1          setup for Windows
 scripts/run_smoke.py       ask every eval question and print answers and citations
