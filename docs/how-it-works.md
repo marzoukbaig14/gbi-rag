@@ -26,6 +26,37 @@ chroma_db/  ──────────────────────�
 
 `generate.ask(question)` runs the whole query half. The CLI (`python -m gbi_rag.generate`), the Streamlit app, and the smoke test all call it (the app calls `retrieve` and `generate` separately so it can show a spinner and the sources).
 
+## Before indexing: document discovery
+
+Command: `uv run python -m gbi_rag.discovery` (decision record: [ADR 0003](adr/0003-discovery-pipeline.md))
+
+When GBI sends a new batch of zipped documents, discovery tells us what we have before anything is indexed. It reads `data/incoming/`. It writes `data/extracted/` (the unzipped originals), `data/sorted/` (renamed copies), `data/catalog.csv` (one row per file) and `data/reports/discovery-stats.md`. All of it is gitignored NDA material.
+
+```
+data/incoming/*.zip
+   │  unpack.extract_all     nested zips extracted in place; junk and unsafe paths skipped
+   ▼
+data/extracted/
+   │  extract.extract        text, page count, YAML header, title/date/version, quality
+   ▼
+inventory rows
+   │  dedup.find_duplicates  exact (sha256), near (versions), series (dated)
+   │  tag.tag_document       local Qwen, JSON schema, cached by sha256
+   │  apply_effective        corrections.csv > GBI header > Qwen
+   ▼
+data/catalog.csv, data/sorted/<program>/<doc_type>/, data/reports/discovery-stats.md
+```
+
+**Why a path guard runs first (`guard.check_paths`):** on our Macs, `~/Desktop` and `~/Documents` are symlinked into OneDrive. A folder can look local and still be synced to the cloud. The guard resolves every path through its symlinks and stops if any resolves into OneDrive or CloudStorage, or outside the repo.
+
+**Why GBI's YAML header beats the LLM:** GBI's data guide says each document's header (`green_globes_criterion`, `assessment_area`, `document_date`, …) is authoritative. Qwen fills in what the header doesn't say (doc type, relevance, a summary) and covers files without a header. If Qwen gets something wrong, add a row to `data/corrections.csv` (`sha256,field,value,reason`). The pipeline applies it on every run and records it in the catalog's `corrected` column, so a rerun never undoes a fix.
+
+**Why text overlap alone isn't a duplicate:** two EPDs from the same manufacturer share about 60% of their word sequences, because they come from one template, but they cover different products. So a near-duplicate needs either near-identical text (5-gram Jaccard ≥ 0.9) or a very similar title *plus* heavy overlap. Titles keep product numbers, so "ProMar 200" and "ProMar 400" stay apart. Documents with the same title but different dates and different text, like monthly update decks, are a **series**. A series is kept, not archived: the data guide says each one is correct for its date.
+
+**Why the newest copy is picked only by reliable dates:** a date found anywhere in the text is often a date the document *mentions*, not when it was written. Only header and file-metadata dates are used to pick the newest copy. Ties go to the copy from the largest bundle (the combined zip).
+
+**Why tags are cached by sha256:** a Qwen call takes about 5–10 seconds. Identical files are tagged once, and a rerun only tags new or changed files. Changing the prompt bumps `tag.PROMPT_VERSION`, which invalidates the cache. Use `--skip-tagging` to rebuild the catalog and the sorted folder from the cache alone.
+
 ## Indexing half
 
 Command: `uv run python -m gbi_rag.index`

@@ -24,6 +24,7 @@ src/gbi_rag/ingest.py      load PDFs and chunk with page metadata
 src/gbi_rag/index.py       embed chunks locally and store in Chroma
 src/gbi_rag/retrieve.py    top-k similarity search
 src/gbi_rag/generate.py    grounded prompt, Ollama call, ask(), and CLI
+src/gbi_rag/discovery/     unzip, inventory, dedupe, tag (local Qwen), and sort a new batch of GBI docs
 app/streamlit_app.py       Streamlit chat UI
 scripts/setup.sh           setup for Mac and Linux
 scripts/setup.ps1          setup for Windows
@@ -35,10 +36,22 @@ docs/how-it-works.md       plain-English walkthrough of the pipeline
 docs/adr/                  architecture decision records
 .streamlit/config.toml     Streamlit settings (localhost only, headless, no usage stats)
 data/raw/                  NDA source PDFs (gitignored)
+data/incoming/             zipped GBI doc batches for discovery (gitignored)
+data/reference/            GBI briefs about the docs, not corpus docs (gitignored)
 chroma_db/                 vector index (gitignored)
 ```
+
+## Document discovery
+
+When a new batch of zipped GBI documents arrives, put the zips in `data/incoming/` and run:
+
+```bash
+uv run python -m gbi_rag.discovery
+```
+
+It unzips everything (including nested zips), inventories and extracts every file, finds duplicates, tags each document with the local Qwen model, and writes `data/catalog.csv`, renamed copies in `data/sorted/`, and `data/reports/discovery-stats.md`. Needs Ollama running. Details: [docs/setup.md](docs/setup.md#document-discovery).
 
 ## Learn more
 
 - [docs/how-it-works.md](docs/how-it-works.md): how the pipeline works and why it's built this way
-- [docs/adr/](docs/adr/): recorded decisions ([0001 RAG stack](docs/adr/0001-rag-stack.md), [0002 local LLM](docs/adr/0002-local-llm.md))
+- [docs/adr/](docs/adr/): recorded decisions ([0001 RAG stack](docs/adr/0001-rag-stack.md), [0002 local LLM](docs/adr/0002-local-llm.md), [0003 discovery pipeline](docs/adr/0003-discovery-pipeline.md))

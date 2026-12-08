@@ -6,6 +6,7 @@ This guide takes you from a fresh machine to asking questions about the GBI docu
 - [How the pieces fit](#how-the-pieces-fit)
 - [Step-by-step setup](#step-by-step-setup): [Mac](#mac) · [Windows](#windows) · [Linux](#linux)
 - [Daily use](#daily-use)
+- [Document discovery](#document-discovery)
 - [Updating](#updating)
 - [Changing settings](#changing-settings)
 - [Troubleshooting](#troubleshooting)
@@ -51,6 +52,10 @@ gbi-rag/ (the repo)
 ├── .env                           your local settings                       [gitignored]
 ├── .env.example                   template for .env                         [committed]
 ├── data/raw/                      NDA source PDFs                           [gitignored]
+├── data/incoming/                 zipped doc batches for discovery          [gitignored]
+├── data/reference/                GBI briefs about the docs (not indexed)   [gitignored]
+├── data/extracted/, data/sorted/  discovery outputs (see Document discovery) [gitignored]
+├── data/catalog.csv               one row per discovered file               [gitignored]
 └── chroma_db/                     vector index (contains chunk text)        [gitignored]
 ```
 
@@ -359,6 +364,59 @@ uv run python scripts/run_smoke.py
 ```
 
 Expect each answerable question to get an answer with citations, and the last one to get exactly `I couldn't find that in the GBI documents.`
+
+---
+
+## Document discovery
+
+Use this when GBI sends a new batch of zipped documents, before indexing them. It tells you what's in the batch, what's duplicated, and what's useful. Design: [ADR 0003](adr/0003-discovery-pipeline.md); how it works: [how-it-works.md](how-it-works.md#before-indexing-document-discovery).
+
+**1. Check the repo is not in OneDrive.** On Macs where `~/Desktop` and `~/Documents` sync to OneDrive, the repo must live elsewhere (for example `~/code`):
+
+```bash
+realpath .
+```
+
+The output must not contain `OneDrive` or `CloudStorage`. The pipeline checks this itself and refuses to run if it does.
+
+**2. Put the zips in `data/incoming/`.** Copy only the GBI zips. Briefs *about* the documents (data guides, test question lists) go in `data/reference/` instead. They are not corpus documents.
+
+```bash
+mkdir -p data/incoming data/reference
+```
+
+```bash
+git check-ignore -v data/incoming
+```
+
+should print the `data/` rule from `.gitignore`.
+
+**3. Make sure Ollama is running** with the model from `LLM_MODEL` (`ollama list`). Tagging calls it at `http://localhost:11434` only.
+
+**4. Run discovery.**
+
+```bash
+uv run python -m gbi_rag.discovery
+```
+
+The first run tags every distinct document with Qwen, at about 5–10 s each. Later runs reuse the cache in `data/cache/tags.json` and only tag new or changed files. To rebuild the outputs without any LLM calls:
+
+```bash
+uv run python -m gbi_rag.discovery --skip-tagging
+```
+
+Verify: it ends with `Done. N files, M after removing duplicates.` and lists these outputs:
+
+| Output | What it is |
+|---|---|
+| `data/extracted/` | Unzipped originals, nested zips included. Never edited |
+| `data/catalog.csv` | One row per file: type, size, pages, sha256, title, date, version, GBI header fields, extraction quality, duplicate group, Qwen tags, corrections, final tags, sorted path |
+| `data/sorted/<program>/<doc_type>/` | Renamed copies (`nc-2021-6.2.1-volatile-organic-compounds.md`). Duplicates and older versions are in `_archive/`. Rebuilt on every run |
+| `data/sorted/README.md` | What's in each folder |
+| `data/reports/discovery-stats.md` | Counts, overlap between zips, duplicate groups, extraction and tagging problems |
+| `data/logs/discovery.log` | Full log, including unsupported file types |
+
+**5. Fix wrong tags.** Don't edit the catalog by hand: the next run overwrites it. Add a row to `data/corrections.csv` instead, with the header `sha256,field,value,reason`. `field` is one of `program`, `doc_type`, `assessment_areas` (separate several with `;`), `relevance` or `summary`, and `value` must be one of the allowed values in `src/gbi_rag/discovery/tag.py`. Then rerun with `--skip-tagging`. The fix shows in the catalog's `corrected` column and the file moves to its new folder.
 
 ---
 

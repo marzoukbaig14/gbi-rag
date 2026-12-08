@@ -23,6 +23,7 @@ gbi-rag is a hand-rolled RAG assistant that answers questions about GBI's Green 
 - `src/gbi_rag/retrieve.py`: top-k similarity search
 - `src/gbi_rag/generate.py`: grounded prompt and LLM call
 - `src/gbi_rag/config.py`: settings (paths, model names, env vars)
+- `src/gbi_rag/discovery/`: unzip, inventory, dedupe, tag (local Qwen), and sort new doc batches (ADR 0003)
 - `app/streamlit_app.py`: Streamlit chat UI
 - `scripts/setup.sh`, `scripts/setup.ps1`: one-shot setup for Mac/Linux and Windows
 - `scripts/run_smoke.py`: run eval questions through ask()
@@ -30,12 +31,15 @@ gbi-rag is a hand-rolled RAG assistant that answers questions about GBI's Green 
 - `eval/questions.jsonl`: evaluation questions
 - `docs/adr/`: architecture decision records
 - `data/raw/`: NDA source PDFs (gitignored)
+- `data/incoming/`, `data/reference/`: zipped doc batches for discovery, and GBI briefs about the docs (gitignored)
+- `data/catalog.csv`, `data/sorted/`, `data/reports/`: discovery outputs (gitignored)
 - `chroma_db/`: persisted vector store (gitignored)
 
 ## Commands
 
 ```bash
 uv sync
+uv run python -m gbi_rag.discovery   # catalog and sort zips in data/incoming/ (needs Ollama)
 uv run python -m gbi_rag.ingest   # preview chunking
 uv run python -m gbi_rag.index    # rebuild the index
 uv run python -m gbi_rag.generate "question"   # CLI answer + sources
