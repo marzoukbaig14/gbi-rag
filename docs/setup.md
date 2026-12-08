@@ -59,6 +59,8 @@ gbi-rag/ (the repo)
 ├── data/catalog.csv               one row per discovered file; the index reads it [gitignored]
 ├── data/reference/glossary.txt    GBI glossary added to the v1 prompt (optional) [gitignored]
 ├── data/eval/                     eval questions, runs, grades, results     [gitignored]
+├── data/projects/                 workspace projects saved by the app       [gitignored]
+├── data/corrections.csv           tag fixes applied by discovery            [gitignored]
 └── chroma_db/                     vector index (contains chunk text)        [gitignored]
 ```
 
@@ -134,13 +136,13 @@ git status
 
 You should see `On branch main` and `nothing to commit, working tree clean`.
 
-**5. Run the setup script.** It checks uv and Ollama, runs `uv sync`, creates `.env`, pulls the LLM (4.7 GB, takes a few minutes the first time), downloads the embedding model, and creates `data/raw/`. It is safe to run again.
+**5. Run the setup script.** It checks git, uv and Ollama (and that the repo isn't in a synced folder) and lists everything that's missing at once. Then it runs `uv sync`, creates `.env`, pulls the LLM (4.7 GB, a few minutes the first time), downloads the embedding model and creates `data/incoming/`, `data/reference/` and `data/eval/`. If the zips are already in `data/incoming/` it goes on to run discovery, build the index and run the tests; if not, it says where to put them and stops. It is safe to run again: discovery and the index build are skipped when their output is newer than their input (`--rebuild` forces them).
 
 ```bash
 ./scripts/setup.sh
 ```
 
-Verify: the last lines read `Setup complete. Next steps:`, every step above shows a `✓`, and:
+Verify: every step shows a `✓`, and it ends with either `No zips yet` (do step 6, then run it again) or `Setup complete.` And:
 
 ```bash
 ollama list
@@ -150,8 +152,8 @@ lists `qwen2.5:7b-instruct-q4_K_M` (about 4.7 GB).
 
 **6. Add the documents.** The GBI documents are under NDA. They are shared with you outside git (for example via a shared drive) and must **never** be committed, pasted into issues or PRs, or uploaded anywhere. The index is built from the sorted output of [document discovery](#document-discovery), so you need `data/catalog.csv` and `data/sorted/`. Either:
 
-- **Copy a teammate's discovery output** (fastest): copy their `data/catalog.csv` and `data/sorted/` folder into your `data/`, or
-- **Run discovery yourself:** put the GBI zips in `data/incoming/` and the data guide and test-question PDFs in `data/reference/`, then follow [Document discovery](#document-discovery) steps 3–4 (needs Ollama; the first run takes several minutes).
+- **Run discovery yourself** (the usual way): copy the GBI zips from the team's shared copy into `data/incoming/`. If the shared copy also has these, copy them into `data/` as well: `reference/` (the data guide, the test-question PDF, `glossary.txt` and `demo_prefill.json` for the Wake Tech demo project), `corrections.csv` (tag fixes for discovery) and `eval/gbi_questions.jsonl` (the eval questions). Then run `./scripts/setup.sh` again, or follow [Document discovery](#document-discovery) steps 3–4 and step 7 below (needs Ollama; the first run tags every document and takes several minutes), or
+- **Copy a teammate's discovery output** (skips tagging): copy their `data/catalog.csv` and `data/sorted/` folder into your `data/`.
 
 `data/` is gitignored, so git won't pick them up. Verify:
 
@@ -239,9 +241,9 @@ Verify: `git status` shows `On branch main`.
 powershell -ExecutionPolicy Bypass -File scripts\setup.ps1
 ```
 
-Verify: every step shows a `✓`, it ends with `Setup complete. Next steps:`, and `ollama list` shows `qwen2.5:7b-instruct-q4_K_M`.
+Verify: every step shows a `✓`, it ends with `Setup complete. Next steps:`, and `ollama list` shows `qwen2.5:7b-instruct-q4_K_M`. (The Windows script only installs; run discovery and the index build by hand in steps 6 and 7.)
 
-**6. Add the documents** (NDA: never commit them). As in Mac step 6, copy a teammate's `data\catalog.csv` and `data\sorted\` into `data\`, or run [document discovery](#document-discovery).
+**6. Add the documents** (NDA: never commit them). As in Mac step 6: copy the zips from the team's shared copy into `data\incoming\` (and its `reference\`, `eval\` and `corrections.csv` into `data\` if it has them) and run `uv run python -m gbi_rag.discovery`, or copy a teammate's `data\catalog.csv` and `data\sorted\` into `data\`.
 
 Verify: `dir data\sorted\nc` lists the sorted folders and `git status --short` shows nothing under `data/`.
 
@@ -603,5 +605,6 @@ Common cases:
   ```
 
   Nothing under `data/`, `chroma_db/`, or `.env` should appear. To double-check a specific file is ignored: `git check-ignore -v data/sorted/<file>.md` should print the `.gitignore` rule that ignores it.
+- **Documents and eval files come from the team's shared copy, not git.** The zips (and `reference/`, `corrections.csv`, `eval/gbi_questions.jsonl`) are copied into `data/` by hand. **Eval grades are shared directly** between teammates (send `data/eval/grades.csv`), never committed or posted, because the graded answers quote NDA documents.
 - **Never paste source document text** into commits, issues, or PRs. Refer to documents by file name and page number instead.
 - Decisions are recorded in [docs/adr/](adr/). To change one, propose a new ADR in a PR.

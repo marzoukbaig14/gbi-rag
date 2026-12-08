@@ -2,19 +2,64 @@
 
 A hand-rolled retrieval-augmented generation (RAG) assistant that answers questions about GBI's Green Globes certification questionnaire. Answers are grounded in GBI's NC 2021 Technical Reference Manual and the Wake Tech project evidence. They cite the source file and page or question, for example `[Green_Globes_..._Manual.pdf pp.A-B §6.2.1.1]`, and warn about expired, transcribed or conflicting sources. Everything runs locally: embeddings with sentence-transformers, vectors in Chroma, and the LLM (Qwen 2.5 7B) served by Ollama, so document text never leaves your machine. This is a standalone prototype and is not integrated with GBI's platform.
 
-## Quickstart (Mac)
+## Quickstart (macOS, about 10 minutes plus downloads)
 
-Prerequisites: [uv](https://docs.astral.sh/uv/) and the [Ollama app](https://ollama.com/download) installed and running.
+**1. Install uv and Ollama.** In Terminal:
 
 ```bash
-gh repo clone marzoukbaig14/gbi-rag && cd gbi-rag
-./scripts/setup.sh
-# NDA docs, shared outside git; never commit them. Either copy a teammate's
-# data/catalog.csv and data/sorted/, or put the GBI zips in data/incoming/ and run:
-uv run python -m gbi_rag.discovery
-uv run python -m gbi_rag.index              # builds both collections: gbi_v1 and gbi_naive
-uv run streamlit run app/streamlit_app.py   # then open http://localhost:8501
+curl -LsSf https://astral.sh/uv/install.sh | sh
 ```
+
+Then download the Ollama app from https://ollama.com/download, drag it to Applications and open it (a llama icon appears in the menu bar). Open a new Terminal window so `uv` is on your PATH.
+
+**2. Pull the model** (4.7 GB, once):
+
+```bash
+ollama pull qwen2.5:7b-instruct-q4_K_M
+```
+
+**3. Clone and install.** Clone outside `~/Desktop` and `~/Documents`: on many Macs those sync to OneDrive, and the NDA docs must not. The repo is private; if `git clone` asks for a password, run `gh auth login` and use `gh repo clone marzoukbaig14/gbi-rag` instead.
+
+```bash
+mkdir -p ~/code && cd ~/code
+git clone https://github.com/marzoukbaig14/gbi-rag.git
+cd gbi-rag
+uv sync
+```
+
+**4. Put the zips in `data/incoming/`.** The GBI documents are under NDA and are not in git: the zips come from the team's shared copy. If the shared copy also has `reference/`, `eval/` or `corrections.csv`, copy those into `data/` too (the demo pre-fill, the eval questions and tag fixes live there).
+
+```bash
+mkdir -p data/incoming
+cp /path/to/shared-copy/*.zip data/incoming/
+```
+
+`data/` is gitignored and is never committed: check that `git status --short` shows nothing under `data/`.
+
+**5. Run discovery, then build the index.** Discovery unzips, catalogs, tags (local Qwen) and sorts the documents; the first run takes several minutes. The index build takes about a minute.
+
+```bash
+uv run python -m gbi_rag.discovery
+uv run python -m gbi_rag.index
+```
+
+**6. Run the app**, then open http://localhost:8501:
+
+```bash
+uv run streamlit run app/streamlit_app.py
+```
+
+The Workspace opens first. Click **Load Wake Tech demo project** in the sidebar to see a pre-filled project, or create your own. The **Ask** page is free chat. Stop the app with Ctrl+C.
+
+**7. Run the eval** (needs `data/eval/gbi_questions.jsonl` from the shared copy; 1 to 2 minutes):
+
+```bash
+uv run python -m gbi_rag.eval --config v1.1
+```
+
+Answers go to `data/eval/runs/`. Grades aren't in git either: teammates share `grades.csv` directly. Put it in `data/eval/` and run `uv run python -m gbi_rag.eval report` for `results.md` and the chart.
+
+**Shortcut:** after step 4, `./scripts/setup.sh` checks the prerequisites, says what's missing, and runs `uv sync`, the model pull, discovery, the index build and the tests for you.
 
 **Windows, Linux, verify steps, settings, and troubleshooting: see [docs/setup.md](docs/setup.md).**
 
@@ -48,6 +93,7 @@ tests/                     pytest unit tests
 docs/setup.md              full setup guide
 docs/how-it-works.md       plain-English walkthrough of the pipeline
 docs/adr/                  architecture decision records
+AGENTS.md                  rules and layout for anyone (or any coding agent) changing the repo
 .streamlit/config.toml     Streamlit settings (localhost only, headless, no usage stats)
 data/raw/                  v0 test PDFs, no longer indexed (gitignored)
 data/incoming/             zipped GBI doc batches for discovery (gitignored)
@@ -88,4 +134,4 @@ Results stay in `data/eval/` (NDA). Details: [docs/setup.md](docs/setup.md#evalu
 ## Learn more
 
 - [docs/how-it-works.md](docs/how-it-works.md): how the pipeline works and why it's built this way
-- [docs/adr/](docs/adr/): recorded decisions ([0001 RAG stack](docs/adr/0001-rag-stack.md), [0002 local LLM](docs/adr/0002-local-llm.md), [0003 discovery pipeline](docs/adr/0003-discovery-pipeline.md), [0004 v1 ingest and eval](docs/adr/0004-v1-ingest-and-eval.md), [0005 v1.1 polish](docs/adr/0005-v1-1-polish.md))
+- [docs/adr/](docs/adr/): recorded decisions ([0001 RAG stack](docs/adr/0001-rag-stack.md), [0002 local LLM](docs/adr/0002-local-llm.md), [0003 discovery pipeline](docs/adr/0003-discovery-pipeline.md), [0004 v1 ingest and eval](docs/adr/0004-v1-ingest-and-eval.md), [0005 v1.1 polish](docs/adr/0005-v1-1-polish.md), [0006 v2 questionnaire workspace](docs/adr/0006-v2-questionnaire-workspace.md))

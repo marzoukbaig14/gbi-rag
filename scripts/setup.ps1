@@ -69,18 +69,19 @@ Step "Downloading the embedding model $EmbedModel (cached after the first time)"
 if ($LASTEXITCODE -ne 0) { Fail "Could not download $EmbedModel. Check your internet connection." }
 Ok 'Embedding model cached'
 
-Step 'Creating data\raw\ for the source PDFs'
-New-Item -ItemType Directory -Force -Path data\raw | Out-Null
-Ok 'data\raw\ exists (gitignored)'
+Step 'Creating data\incoming\, data\reference\ and data\eval\'
+New-Item -ItemType Directory -Force -Path data\incoming, data\reference, data\eval | Out-Null
+Ok 'data folders exist (gitignored)'
 
 Write-Host @'
 
 Setup complete. Next steps:
 
-  1. Put the GBI PDFs (shared outside git, under NDA) in data\raw\
-  2. Build the index:   uv run python -m gbi_rag.index
-  3. Run the app:       uv run streamlit run app/streamlit_app.py
-     Or ask from CLI:   uv run python -m gbi_rag.generate "How do I register a project?"
-  4. Smoke test:        uv run python scripts/run_smoke.py
+  1. Copy the GBI zips from the team's shared copy (NDA, never committed) into data\incoming\
+     and, if it has them, its reference\, eval\ and corrections.csv into data\
+  2. Run discovery:     uv run python -m gbi_rag.discovery
+  3. Build the index:   uv run python -m gbi_rag.index
+  4. Run the app:       uv run streamlit run app/streamlit_app.py
+  5. Run the eval:      uv run python -m gbi_rag.eval --config v1.1
 
 '@
